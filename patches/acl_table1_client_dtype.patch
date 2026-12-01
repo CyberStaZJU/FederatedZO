@@ -1,0 +1,20 @@
+--- a/acl_table1_tasks.py
++++ b/acl_table1_tasks.py
+@@ -51,6 +51,7 @@
+         self.name=name
+         self.data=load_data(root,name)
+         folder=root.parent/'opt_sst2_v1/assets/opt' if model_name=='opt' else root/'inputs/llama'
++        folder=Path(cfg.get('model_folder', folder))
+         self.tok=AutoTokenizer.from_pretrained(folder,local_files_only=True)
+         self.tok.padding_side='right'
+         self.tok.truncation_side='left'
+@@ -61,7 +62,8 @@
+         model=AutoModelForCausalLM.from_pretrained(folder,local_files_only=True,
+                 torch_dtype='auto',attn_implementation='eager').eval().requires_grad_(False)
+         params=list(model.parameters())
+-        self.flat=torch.empty(sum(p.numel() for p in params),dtype=torch.float32,device='cuda')
++        weight_dtype={'fp32':torch.float32,'bf16':torch.bfloat16}[cfg.get('weight_dtype','fp32')]
++        self.flat=torch.empty(sum(p.numel() for p in params),dtype=weight_dtype,device='cuda')
+         offset=0
+         for p in params:
+             dst=self.flat[offset:offset+p.numel()].view_as(p)
