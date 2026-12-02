@@ -1,0 +1,20 @@
+--- a/zo_native.py
++++ b/zo_native.py
+@@ -117,1 +117,3 @@
+         self.base = weights.detach().to('cpu', copy=True)
++        self.aggregation_buffer = (weights if method == 'A' and weights.is_cuda
++                                   and cfg.get('direction_backend') == 'cuda-philox' else None)
+@@ -176,5 +178,12 @@
+         elif self.method == 'A':
++            # All client packets are committed. Reuse the client model until its next load.
++            target = self.base
++            if self.aggregation_buffer is not None:
++                target = self.aggregation_buffer
++                target.copy_(self.base)
+             for i, (rows, scalars) in enumerate(zip(seeds, values, strict=True)):
+                 for row, slopes in zip(rows, scalars, strict=True):
+                     terms = [(s, -lr * g / len(row)) for s, g in zip(row, slopes, strict=True)]
+-                    self.direction.apply(self.base, terms, self.block(i, t), self.n)
++                    self.direction.apply(target, terms, self.block(i, t), self.n)
++            if self.aggregation_buffer is not None:
++                self.base.copy_(target)

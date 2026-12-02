@@ -4,13 +4,14 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
 import time
 
-from zo_native_matrix100 import (BUNDLE, RELEASE, busy_lock, complete, plan, run_folder,
-                                 verify_assets)
+from zo_native_matrix100 import (BUNDLE, RELEASE, SINGLE_DIRECTION_RELEASE, STAGES, active_stage, busy_lock,
+                                 complete, plan, priority_plan, run_folder, verify_assets)
 
 
 CONTROLLERS = {
@@ -19,6 +20,7 @@ CONTROLLERS = {
     'zo_native_formal_autodl.sh', 'zo_native_formal_autodl_followup.sh', 'zo_native_formal_desktop.sh',
     'zo_native_fedzo_fedmezo_queue.sh',
 }
+MAX_WORKERS_PER_GPU = 3
 
 
 def output(cmd):
@@ -75,22 +77,34 @@ def with_pidfd(proc, pid, args, sig):
         os.kill(pid, sig)
 
 
-def legacy_keys(state):
+def local_workers(state):
     keys = set()
+    reserved = {}
     for proc in Path('/proc').glob('[0-9]*'):
         args = process_args(proc)
         for index, script in enumerate(args):
             if not script.endswith('/zo_native.py') or len(args) < index + 6:
                 continue
             data, out, model, task, method = args[index + 1:index + 6]
-            if data != str(state / 'acl_table1') or RELEASE in Path(out).parts:
+            if data != str(state / 'acl_table1'):
                 continue
             seed_dir = Path(out).name
             seed = 20261130
-            if seed_dir.startswith('seed-'):
+            if '--seed' in args:
+                seed = int(args[args.index('--seed') + 1])
+            elif seed_dir.startswith('seed-'):
                 seed = int(seed_dir[5:])
-            keys.add((model, task, method, seed))
-    return keys
+            key = model, task, method, seed
+            keys.add(key)
+            if {RELEASE, SINGLE_DIRECTION_RELEASE}.intersection(Path(out).parts):
+                try:
+                    entries = (proc / 'environ').read_bytes().split(b'\0')
+                except (FileNotFoundError, ProcessLookupError, PermissionError):
+                    continue
+                for entry in entries:
+                    if entry.startswith(b'CUDA_VISIBLE_DEVICES=GPU-'):
+                        reserved[int(proc.name)] = (os.fsdecode(entry.split(b'=', 1)[1]), key)
+    return keys, reserved
 
 
 def host_gib():
@@ -103,17 +117,60 @@ def host_gib():
     return available / 2**30
 
 
-def gpu_free(state, site):
-    out = output(['nvidia-smi', '--query-gpu=uuid,memory.free', '--format=csv,noheader,nounits'])
-    free = {row.split(', ')[0]: int(row.split(', ')[1]) for row in out.splitlines()}
-    if site == 'desktop':
-        apps = output(['nvidia-smi', '--query-compute-apps=gpu_uuid,pid', '--format=csv,noheader,nounits'])
-        for row in apps.splitlines():
-            gpu, pid = row.split(', ')
+def gpu_capacity(state, site, reserved):
+    out = output(['nvidia-smi', '--query-gpu=uuid,memory.free,utilization.gpu,pci.bus_id',
+                  '--format=csv,noheader,nounits'])
+    info = {gpu: (int(mib), int(util) if util.isdecimal() else 100, pci)
+            for gpu, mib, util, pci in (row.split(', ') for row in out.splitlines())}
+    free = {gpu: values[0] for gpu, values in info.items()}
+    used = {gpu: {} for gpu in free}
+    apps = output(['nvidia-smi', '--query-compute-apps=gpu_uuid,pid,used_gpu_memory',
+                   '--format=csv,noheader,nounits'])
+    for row in apps.splitlines():
+        gpu, pid, mib = row.split(', ')
+        if gpu not in used:
+            continue
+        used[gpu][int(pid)] = int(mib) if mib.isdecimal() else 0
+        if site == 'desktop' and int(pid) not in reserved:
             args = process_args(Path('/proc') / pid)
             if not any(str(state) + '/' in word for word in args):
                 free.pop(gpu, None)
-    return free
+    loading_ram = 0
+    for pid, (gpu, key) in reserved.items():
+        if gpu not in free:
+            continue
+        min_gpu, min_ram = required_memory(key, site)
+        allocated = used[gpu].get(pid, 0)
+        free[gpu] -= max(0, min_gpu - allocated)
+        used[gpu][pid] = allocated
+        if allocated < min_gpu / 2:
+            loading_ram += min_ram
+    return {gpu: (mib, len(used[gpu]), info[gpu][1], info[gpu][2])
+            for gpu, mib in free.items()}, loading_ram
+
+
+def placement(gpu, capacity, key, residents):
+    free, count, utilization, _ = capacity[gpu]
+    # Two A workers can reach the CPU-side aggregation phase at the same time.
+    paired_a = key[2] == 'A' and any(device == gpu and other[2] == 'A'
+                                      for device, other in residents.values())
+    return count, paired_a, utilization, -free
+
+
+def bind_near_gpu(cmd, pci):
+    path = Path('/sys/bus/pci/devices') / pci.lower()[-12:] / 'local_cpulist'
+    if not path.exists() or not shutil.which('taskset'):
+        return cmd
+    nearby = set()
+    for part in path.read_text().strip().split(','):
+        if part:
+            bounds = list(map(int, part.split('-')))
+            nearby.update(range(bounds[0], bounds[-1] + 1))
+    allowed = os.sched_getaffinity(0)
+    selected = nearby & allowed
+    if not selected or selected == allowed:
+        return cmd
+    return ['taskset', '-c', ','.join(map(str, sorted(selected))), *cmd]
 
 
 def required_memory(key, site):
@@ -128,7 +185,7 @@ def worker_cmd(state, site, key):
     return [sys.executable, '-u', str(BUNDLE / 'zo_native_matrix100.py'), str(state), site, label(key)]
 
 
-def local_dispatch(state, site, jobs, logs):
+def local_dispatch(state, site, jobs, logs, order):
     active = {}
     retries = {}
     parked = legacy_controllers(state, signal.SIGSTOP)
@@ -149,26 +206,34 @@ def local_dispatch(state, site, jobs, logs):
                     if retries[key] < 3:
                         jobs.append(key)
             jobs = [key for key in jobs if not complete(state, key)]
-            running = legacy_keys(state)
-            accelerator = gpu_free(state, site)
-            reserved = {gpu for gpu, _ in active.values()}
-            ram = host_gib()
+            jobs.sort(key=order)
+            running, reserved = local_workers(state)
+            reserved.update({process.pid: (gpu, key) for key, (gpu, process) in active.items()})
+            accelerator, loading_ram = gpu_capacity(state, site, reserved)
+            ram = host_gib() - loading_ram
             if len(accelerator) >= 1:
                 for key in jobs:
                     if key in running or busy_lock(run_folder(state, key) / 'worker.lock'):
                         continue
                     min_gpu, min_ram = required_memory(key, site)
-                    device = next((gpu for gpu, free in accelerator.items() if gpu not in reserved and free >= min_gpu), None)
+                    device = min((gpu for gpu in accelerator if accelerator[gpu][0] >= min_gpu
+                                  and accelerator[gpu][1] < MAX_WORKERS_PER_GPU),
+                                 key=lambda gpu: placement(gpu, accelerator, key, reserved), default=None)
                     if device is None or ram < min_ram:
                         continue
                     env = dict(os.environ, CUDA_VISIBLE_DEVICES=device, OMP_NUM_THREADS='2',
                                OPENBLAS_NUM_THREADS='2', MKL_NUM_THREADS='2', PYTHONDONTWRITEBYTECODE='1')
                     with (logs / (label(key) + '.log')).open('a') as log:
-                        child = subprocess.Popen(worker_cmd(state, site, key), env=env, stdout=log,
+                        cmd = worker_cmd(state, site, key)
+                        if site not in ('desktop', 'gpuserver'):
+                            cmd = bind_near_gpu(cmd, accelerator[device][3])
+                        child = subprocess.Popen(cmd, env=env, stdout=log,
                                                  stderr=subprocess.STDOUT)
                     active[key] = device, child
                     jobs.remove(key)
-                    report('started', label(key), 'pid', child.pid, device, accelerator[device], 'MiB', round(ram, 1), 'GiB')
+                    free, count, _, _ = accelerator[device]
+                    report('started', label(key), 'pid', child.pid, device, free, 'MiB',
+                           round(ram, 1), 'GiB', 'worker', count + 1)
                     break
         except (subprocess.CalledProcessError, OSError) as error:
             report('dispatch retry', error)
@@ -189,32 +254,63 @@ def legacy_slurm_names(key):
     return names
 
 
-def slurm_dispatch(state, jobs, gres, logs):
+def release_slurm_jobs(logs, keys):
+    held = logs / 'primary-seed-slurm-hold.json'
+    if not held.is_file():
+        return
+    authorized = json.loads(held.read_text())
+    allowed = set()
+    for key in keys:
+        allowed.add('z100-' + label(key))
+        allowed.update(name for name in legacy_slurm_names(key) if not name.endswith('-fedzo-fedmezo'))
+    rows = output(['squeue', '--me', '-h', '-o', '%i|%j|%r'])
+    for row in rows.splitlines():
+        job, name, reason = row.split('|', 2)
+        if reason == 'JobHeldUser' and authorized.get(job) == name and name in allowed:
+            try:
+                output(['scontrol', 'release', job])
+                report('released secondary seed job', job, name)
+            except subprocess.CalledProcessError as error:
+                report('Slurm release retry', error)
+
+
+def slurm_dispatch(state, jobs, gres, logs, deferred, priority_seed, authorize_release):
     kinds = {'4090': 2, 'a100': 2, '4090r': 1, '4070ti': 1}
+    release_keys = [key for key in jobs if key[3] != priority_seed]
     report('gpuserver dispatcher ready', len(jobs), 'runs')
     while jobs:
         jobs = [key for key in jobs if not complete(state, key)]
         try:
-            online = output(['squeue', '--me', '-h', '-o', '%j'])
-            names = online.splitlines()
+            if authorize_release:
+                release_slurm_jobs(logs, release_keys)
+            online = output(['squeue', '--me', '-h', '-o', '%j|%r'])
+            rows = [row.split('|', 1) for row in online.splitlines()]
+            names = {name for name, _ in rows}
+            blocking_names = {
+                name for name, reason in rows
+                if not ('fedzo' in deferred and name.endswith('-fedzo-fedmezo') and reason == 'JobHeldUser')
+            }
             used = dict.fromkeys(kinds, 0)
             for key in jobs:
                 name = 'z100-' + label(key)
                 if name in names:
-                    used[gres[label(key)]] += 1
-            total = len(names)
+                    gpu = gres[label(key)]
+                    used[gpu] += 1
+            total = len(rows)
             for key in jobs:
                 name = 'z100-' + label(key)
                 gpu = gres[label(key)]
                 failures = list(logs.glob(f'{label(key)}-*.failed'))
                 if (total >= 32 or used[gpu] >= kinds[gpu] or name in names or len(failures) >= 3
-                        or legacy_slurm_names(key).intersection(names)):
+                        or legacy_slurm_names(key).intersection(blocking_names)):
                     continue
                 cmd = ['sbatch', '--parsable', '--partition=gpu', '--time=03:00:00',
                        '--signal=B:USR1@180', '--no-requeue', '--cpus-per-task=4', '--mem=9216M',
                        f'--gres=gpu:{gpu}:1', f'--job-name={name}', '--open-mode=append',
                        f'--output={logs}/{name}-%j.log', f'--chdir={state}',
                        str(BUNDLE / 'zo_native_matrix100_slurm.sh'), str(state), label(key)]
+                if key[3] != priority_seed:
+                    cmd.insert(1, '--nice=1500')
                 job = output(cmd)
                 total += 1
                 used[gpu] += 1
@@ -232,8 +328,15 @@ def main():
     parser.add_argument('--restore-legacy', action='store_true')
     args = parser.parse_args()
     state = args.state.resolve()
-    assignments = plan()[args.site]
-    jobs = [tuple(row) for row in assignments['runs']]
+    sites, deferred = plan()
+    priority, priority_seed = priority_plan()
+    if priority & deferred:
+        parser.error('priority methods must be enabled methods')
+    assignments = sites[args.site]
+    def order(key):
+        return key[3] != priority_seed, key[2] not in priority, key
+
+    jobs = [tuple(row) for row in assignments['runs'] if row[2] not in deferred]
     logs = state / 'logs' / RELEASE
     logs.mkdir(parents=True, exist_ok=True)
     with (logs / 'dispatch.lock').open('a') as lock:
@@ -241,13 +344,22 @@ def main():
         if args.restore_legacy:
             if args.site == 'gpuserver':
                 parser.error('Slurm legacy jobs are managed by Slurm')
+            if deferred:
+                parser.error('legacy controllers can launch deferred methods')
             report('resumed legacy controllers', *legacy_controllers(state, signal.SIGCONT))
             return
         verify_assets(state, jobs)
-        if args.site == 'gpuserver':
-            slurm_dispatch(state, jobs, assignments['gres'], logs)
-        else:
-            local_dispatch(state, args.site, jobs, logs)
+        while (stage := active_stage(state)) is not None:
+            batch = sorted(STAGES[stage][args.site], key=order)
+            report(args.site, 'stage', stage)
+            if args.site == 'gpuserver':
+                slurm_dispatch(state, batch, assignments['gres'], logs, deferred, priority_seed,
+                               stage == next(iter(STAGES)))
+            else:
+                local_dispatch(state, args.site, batch, logs, order)
+            report(args.site, 'waiting for completion across all sites', stage)
+            while active_stage(state) == stage:
+                time.sleep(45)
 
 
 if __name__ == '__main__':

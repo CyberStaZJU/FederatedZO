@@ -1,4 +1,4 @@
-"""Full-participation paper protocols on the ACL task adapter. Server state is on CPU."""
+"""Full-participation paper protocols on the ACL task adapter."""
 import argparse
 import fcntl
 import hashlib
@@ -118,6 +118,8 @@ class Protocol:
         else:
             self.direction = Directions(weights.numel(), weights.dtype, width)
         self.base = weights.detach().to('cpu', copy=True)
+        self.aggregation_buffer = (weights if method == 'A' and weights.is_cuda
+                                   and cfg.get('direction_backend') == 'cuda-philox' else None)
         self.fractions = np.asarray([len(p) for p in parts], dtype=float)
         self.fractions /= self.fractions.sum()
         self.previous = []  # DeComFL's last broadcast of mean scalar rows and shared seeds.
@@ -130,8 +132,9 @@ class Protocol:
                 if method == 'fedkseed-pro' else None
             )
         if method == 'ours':
-            self.first = torch.zeros_like(self.base)
-            self.second = torch.zeros_like(self.base)
+            moment_device = weights.device if cfg.get('cuda_moments') else self.base.device
+            self.first = torch.zeros_like(self.base, device=moment_device)
+            self.second = torch.zeros_like(self.base, device=moment_device)
 
     def schedule(self, t):
         if self.method in FEDKSEED_METHODS:
@@ -180,10 +183,17 @@ class Protocol:
             self.previous = [[(s, -lr * g / len(row)) for s, g in zip(row, avg, strict=True)]
                              for row, avg in zip(shared_rows, means, strict=True)]
         elif self.method == 'A':
+            # All client packets are committed. Reuse the client model until its next load.
+            target = self.base
+            if self.aggregation_buffer is not None:
+                target = self.aggregation_buffer
+                target.copy_(self.base)
             for i, (rows, scalars) in enumerate(zip(seeds, values, strict=True)):
                 for row, slopes in zip(rows, scalars, strict=True):
                     terms = [(s, -lr * g / len(row)) for s, g in zip(row, slopes, strict=True)]
-                    self.direction.apply(self.base, terms, self.block(i, t), self.n)
+                    self.direction.apply(target, terms, self.block(i, t), self.n)
+            if self.aggregation_buffer is not None:
+                self.base.copy_(target)
         elif self.method in FEDAVG_ZO_METHODS:
             # Equal local examples per client also make KDD's sample weights uniform.
             # Reconstruct the mean of the model deltas from the deterministic directions.
@@ -205,8 +215,13 @@ class Protocol:
             step_cfg = dict(self.cfg, beta1=beta1, beta2=beta2)
             for tile in self.direction.tiles():
                 grad = self.direction.combine(tile, coeff.items())
-                server_update(self.base[tile], grad, self.first[tile], self.second[tile],
-                              step_cfg, self.cfg['server_rule'], torch.empty_like(grad))
+                first = self.first[tile].to(grad.device)
+                second = self.second[tile].to(grad.device)
+                server_update(self.base[tile], grad, first, second, step_cfg,
+                              self.cfg['server_rule'], torch.empty_like(grad))
+                if self.first.is_cuda:
+                    self.first[tile].copy_(first)
+                    self.second[tile].copy_(second)
 
 
 @torch.inference_mode()
@@ -324,6 +339,8 @@ def main():
     args = p.parse_args()
     root = args.data_root.resolve()
     cfg = json.loads(args.config.read_text())
+    if cfg.get('cuda_moments') and args.method != 'ours':
+        p.error('CUDA server moment storage requires ACL Ours')
     if cfg.get('weight_dtype') != 'fp32' or cfg.get('direction_backend') != 'cuda-philox':
         p.error('training requires FP32 weights and the CUDA Philox direction backend')
     cfg['lr'] = args.lr
