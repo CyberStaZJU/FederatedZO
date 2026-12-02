@@ -210,7 +210,7 @@ class Protocol:
 
 
 @torch.inference_mode()
-def train(task, parts, cfg, method, db, width=262144, through_round=None, snapshot=None):
+def train(task, parts, cfg, method, db, width=262144, through_round=None, snapshot=None, write_snapshot=True):
     state = Protocol(method, task.flat, parts, cfg, width)
     last_round = cfg['rounds'] if through_round is None else through_round
     sample_count = min(cfg.get('server_update_samples', 0), state.base.numel())
@@ -280,7 +280,7 @@ def train(task, parts, cfg, method, db, width=262144, through_round=None, snapsh
                 if 'loss' in metrics and not math.isfinite(metrics['loss']):
                     raise FloatingPointError(f'nonfinite validation loss after round {t}')
                 save(db, f'e/{t}', metrics)
-            if snapshot is not None:
+            if snapshot is not None and write_snapshot:
                 pending = snapshot.with_suffix('.tmp')
                 with pending.open('wb') as handle:
                     torch.save({'round': t, 'weights': state.base}, handle)
@@ -401,8 +401,9 @@ def main():
         elif manifest != identity:
             raise RuntimeError('checkpoint identity mismatch')
         if read(db, 'result') is None:
-            snapshot = folder / 'server.pt' if args.method == 'fedzo' and not args.scalar_checkpoint else None
-            train(task, parts, cfg, args.method, db, through_round=through_round, snapshot=snapshot)
+            snapshot = folder / 'server.pt' if args.method == 'fedzo' else None
+            train(task, parts, cfg, args.method, db, through_round=through_round, snapshot=snapshot,
+                  write_snapshot=not args.scalar_checkpoint)
             if through_round == cfg['rounds']:
                 metrics = {t: read(db, f'e/{t}') for t in range(1, cfg['rounds'] + 1)}
                 best = max((t for t in metrics if metrics[t]), key=lambda t: metrics[t]['correct'])

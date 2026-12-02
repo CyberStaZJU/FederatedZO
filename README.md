@@ -4,18 +4,22 @@
 
 ## 正式实验设置
 
-| 方法 | 学习率 | 每客户端本地步的方向数 | 每步训练前向 | 50 轮 OPT / LLaMA 训练前向 |
+六种算法、两个模型、五项任务和三个种子共 180 组，各训练至第 100 轮。[任务分配](configs/zo_native_matrix100.json) · [100 轮部署及续训](docs/zo_native_matrix100.md)
+
+| 方法 | 学习率 | 每客户端本地步的方向数 | 每步训练前向 | 100 轮 OPT / LLaMA 训练前向 |
 | --- | ---: | ---: | ---: | ---: |
-| 单侧 A | 1e−6 | 1 | 2 | 10,000 / 5,000 |
-| FedKSeed | 1e−6 | 1 | 2 | 10,000 / 5,000 |
-| DeComFL | 1e−6 | 50 | 51 | 255,000 / 127,500 |
-| ACL Ours | 1e−4 | 50 | 51 | 255,000 / 127,500 |
+| 单侧 A | 1e−6 | 1 | 2 | 20,000 / 10,000 |
+| FedKSeed | 1e−6 | 1 | 2 | 20,000 / 10,000 |
+| DeComFL | 1e−6 | 50 | 51 | 510,000 / 255,000 |
+| ACL Ours | 1e−4 | 50 | 51 | 510,000 / 255,000 |
+| FedZO | 1e−6 | 50 | 51 | 510,000 / 255,000 |
+| FedMeZO | 1e−6 | 1 | 2 | 20,000 / 10,000 |
 
 OPT 使用 20 个客户端，LLaMA 使用 10 个，全部参与。每轮各客户端执行 5 步，每批 4 条，最大长度 128，Dirichlet α=0.5，扰动幅度 μ=1e−3。每 5 轮记录验证集准确率和交叉熵，MNLI 使用 matched 验证集。表中的前向次数按批次调用计，训练重算和评估另计。
 
 A 使用 FP32、交错分块、逐轮轮转与分块求和。每步用同一批数据计算未扰动损失和正扰动损失。FedKSeed 使用 4,096 个候选种子与正负两点差分。DeComFL 与 ACL Ours 在一次本地步内共用未扰动参考损失。FedKSeed-Pro 的偏采样配置与显存测试入口也已收录。
 
-ACL Ours 的服务器重建使用 `eq6_literal`，ε=1e−8。第 1–5 轮 β=(0,0)，第 6–40 轮以余弦升到 (0.9,0.99)，第 41–70 轮固定。β 日程是本项目补全。 [ACL 论文](https://aclanthology.org/2026.acl-long.1851/)
+ACL Ours 的服务器重建使用 `eq6_literal`，ε=1e−8。第 1–5 轮 β=(0,0)，第 6–40 轮以余弦升到 (0.9,0.99)，第 41–100 轮固定。β 日程是本项目补全。 [ACL 论文](https://aclanthology.org/2026.acl-long.1851/)
 
 - [基础训练配置](configs/zo_native_fp32.json) · [单方向 A 配置](configs/zo_native_A_q1_fp32.json) · [FedKSeed-Pro 配置](configs/zo_native_fedkseed_pro_fp32.json)
 - [三种子任务分配](configs/zo_native_baselines_3seeds.json) · [ACL LLaMA 队列](configs/zo_native_acl_llama_dual.json) · [ACL OPT 队列](configs/zo_native_acl_opt_parallel.json)
@@ -23,7 +27,7 @@ ACL Ours 的服务器重建使用 `eq6_literal`，ε=1e−8。第 1–5 轮 β=(
 
 ## FedZO 和 KDD FedMeZO
 
-按作者代码复现球面单侧 FedZO 和固定学习率的双侧 FedMeZO。复用上述两个模型、五项任务、三个种子及客户端设置。两种方法运行 70 轮，分别保留第 50、70 轮评估。FedZO 每步 51 次训练前向，FedMeZO 每步 2 次。
+按作者代码复现球面单侧 FedZO 和固定学习率的双侧 FedMeZO。复用上述两个模型、五项任务、三个种子及客户端设置。两种方法运行 100 轮，每 5 轮评估，包括第 50、70 和 100 轮。FedZO 每步 51 次训练前向，FedMeZO 每步 2 次。
 
 [复现说明与出处](docs/fedzo_fedmezo.md) · [实验配置](configs/zo_native_fedzo_fedmezo.json) · [部署固定包](deployments/zo_native_fedzo_fedmezo_20261202)
 
@@ -54,10 +58,10 @@ export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARALLELISM=false
 
 "$PY" launchers/zo_native.py "$STATE/acl_table1" "$STATE/runs/new" opt sst2 A \
-  --config configs/zo_native_A_q1_fp32.json --lr 1e-6
+  --config configs/zo_native_A_q1_fp32.json --lr 1e-6 --rounds 100
 ```
 
-FedKSeed 和 DeComFL 对应 CLI 方法 `fedkseed`、`decomfl`，使用基础训练配置。ACL Ours 用 `ours --lr 1e-4 --rounds 70 --server-rule eq6_literal --betas configs/zo_native_acl_annealed_0p9_0p99_betas_70.json` 和基础训练配置。新种子通过复制配置并修改 `seed` 使用，每个种子指定不同的输出目录。
+FedKSeed 和 DeComFL 使用基础训练配置和 `--rounds 100`。六种方法的正式运行由 [100 轮入口](deployments/zo_native_matrix100_20261202/zo_native_matrix100.py) 解析每组配置、种子和输出目录，ACL Ours 的动量日程也由该入口生成。
 
 ## 部署和检查点续训
 
@@ -73,6 +77,7 @@ FedKSeed 和 DeComFL 对应 CLI 方法 `fedkseed`、`decomfl`，使用基础训�
 | [ACL 短测](deployments/zo_native_acl_eq6_1e4_5e4_20261202) | OPT SST‑2 学习率短测与第 10 轮续训源代码 |
 | [ACL LLaMA](deployments/zo_native_acl_llama_parallel_20261202)、[ACL OPT](deployments/zo_native_acl_opt_parallel_20261202) | 当前 AutoDL 队列，包含单卡并发的显存和主机内存检查 |
 | [70 轮续训](deployments/zo_native_extend70_20261202) | 原检查点识别、验证与续训 |
+| [100 轮正式矩阵](deployments/zo_native_matrix100_20261202) | 180 组分配、旧检查点续训与 Slurm 接力 |
 
 ```bash
 "$PY" launchers/zo_native_verify.py --device cpu
