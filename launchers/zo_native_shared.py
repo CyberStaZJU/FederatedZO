@@ -6,6 +6,8 @@ import numpy as np
 import torch
 
 FEDKSEED_METHODS = ('fedkseed', 'fedkseed-pro')
+FEDAVG_ZO_METHODS = ('fedzo', 'fedmezo')
+CENTRAL_METHODS = (*FEDKSEED_METHODS, 'fedmezo')
 
 
 class SeedImportance:

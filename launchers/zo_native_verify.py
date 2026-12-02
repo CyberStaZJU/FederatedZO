@@ -1,13 +1,15 @@
-"""Independent dense and replay checks for the four native protocol paths."""
+"""Independent dense and replay checks for the native protocols."""
 import argparse
 import sqlite3
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import torch
 from torch.nn import functional as F
 
 from zo_native import Directions, Protocol, database, read, train
-from zo_native_shared import FEDKSEED_METHODS
+from zo_native_shared import CENTRAL_METHODS, FEDAVG_ZO_METHODS, FEDKSEED_METHODS
 
 
 class Toy:
@@ -78,6 +80,9 @@ def check_protocol(method, device, rule='eq5_replay', restore='in-place', direct
             assert np.all(seeds == seeds[:1])
         if method in FEDKSEED_METHODS:
             assert seeds.shape[-1] == 1 and np.isin(seeds, state.pool).all()
+        if method in FEDAVG_ZO_METHODS:
+            assert not np.array_equal(seeds[0], seeds[1])
+            assert np.all((seeds >= 0) & (seeds < 10**9))
         endpoints = []
         gradients = []
         uploads = []
@@ -96,19 +101,24 @@ def check_protocol(method, device, rule='eq5_replay', restore='in-place', direct
                     score = x @ w
                     return F.cross_entropy(torch.stack([score, -score], 1), y)
                 directions = torch.stack([full_noise(s, len(local), 13) for s in row])
-                if method == 'ours':
+                if method in ('ours', 'fedzo'):
+                    if method == 'fedzo':
+                        torch.testing.assert_close(torch.tensor(packet['inverse_norms'][k], dtype=directions.dtype),
+                                                   directions.norm(dim=1).reciprocal())
                     directions /= torch.linalg.vector_norm(directions, dim=1, keepdim=True)
                 if method == 'A':
                     block = (i + t) % 3
                     mask = [((j % 3 if j < 51 else 2) == block) for j in range(53)]
                     directions[:, ~torch.tensor(mask)] = 0.
                 mu = cfg['mu']
-                denom = 2 * mu if method in FEDKSEED_METHODS else mu
+                denom = 2 * mu if method in CENTRAL_METHODS else mu
                 slopes = torch.stack([(loss(local + mu*z) -
-                    (loss(local - mu*z) if method in FEDKSEED_METHODS else loss(local))) / denom for z in directions])
+                    (loss(local - mu*z) if method in CENTRAL_METHODS else loss(local))) / denom for z in directions])
                 logged = packet['slopes'][k]
                 torch.testing.assert_close(torch.tensor(logged, dtype=slopes.dtype), slopes, rtol=1e-7, atol=1e-9)
                 g = slopes @ directions / len(row)
+                if method == 'fedzo':
+                    g *= local.numel()
                 gradients.append(g)
                 local -= cfg['lr'] * g
             endpoints.append(local)
@@ -122,7 +132,7 @@ def check_protocol(method, device, rule='eq5_replay', restore='in-place', direct
             expected -= cfg['lr'] * first / (second + cfg['epsilon']).sqrt()
         elif method == 'A':
             expected += torch.stack([w - expected for w in endpoints]).sum(0)
-        elif method == 'decomfl':
+        elif method in ('decomfl', *FEDAVG_ZO_METHODS):
             expected = torch.stack(endpoints).mean(0)
         else:
             expected = sum(w*len(p) for w, p in zip(endpoints, parts)) / sum(map(len, parts))
@@ -130,22 +140,26 @@ def check_protocol(method, device, rule='eq5_replay', restore='in-place', direct
                 state.aggregate(t, None, uploads)
         torch.testing.assert_close(torch.tensor(read(db, f'e/{t}')['weights'], dtype=expected.dtype),
                                    expected, rtol=1e-7, atol=1e-9)
-    step_queries = 2 if method in FEDKSEED_METHODS else 1 + cfg['directions']
+    step_queries = 2 * seeds.shape[-1] if method in CENTRAL_METHODS else 1 + cfg['directions']
     queries = 3 * 3 * 2 * step_queries
     assert task.queries == queries
     # Interrupt with one committed client in round two. Verify replay uses no extra queries.
-    db2 = database(':memory:')
-    db2.execute("CREATE TRIGGER stop BEFORE INSERT ON records WHEN NEW.name='c/2/1' BEGIN SELECT RAISE(ABORT,'test'); END")
-    interrupted = Toy(device)
-    try:
-        train(interrupted, parts, cfg, method, db2, 13)
-    except sqlite3.IntegrityError as e:
-        assert str(e) == 'test'
-    else:
-        raise AssertionError('interruption missed')
-    db2.execute('DROP TRIGGER stop')
-    resumed = Toy(device)
-    train(resumed, parts, cfg, method, db2, 13)
+    with TemporaryDirectory() as temporary:
+        snapshot = Path(temporary) / 'server.pt' if method == 'fedzo' else None
+        db2 = database(':memory:')
+        db2.execute("CREATE TRIGGER stop BEFORE INSERT ON records WHEN NEW.name='c/2/1' BEGIN SELECT RAISE(ABORT,'test'); END")
+        interrupted = Toy(device)
+        try:
+            train(interrupted, parts, cfg, method, db2, 13, snapshot=snapshot)
+        except sqlite3.IntegrityError as e:
+            assert str(e) == 'test'
+        else:
+            raise AssertionError('interruption missed')
+        db2.execute('DROP TRIGGER stop')
+        resumed = Toy(device)
+        train(resumed, parts, cfg, method, db2, 13, snapshot=snapshot)
+        if snapshot is not None:
+            assert torch.load(snapshot, weights_only=True)['round'] == cfg['rounds']
     assert torch.equal(resumed.flat, task.flat)
     # The uncommitted client's measured step sequence is recomputed.
     assert resumed.queries + interrupted.queries == queries + 2 * step_queries
@@ -209,5 +223,7 @@ if __name__ == '__main__':
     check_protocol('ours', args.device, 'eq6_literal')
     check_protocol('A', args.device, directions=1)
     check_protocol('A', args.device, restore='host-snapshot', directions=1)
+    check_protocol('fedzo', args.device)
+    check_protocol('fedmezo', args.device, directions=1)
     check_fedkseed_pro_sampling()
     check_pilot_resume(args.device)

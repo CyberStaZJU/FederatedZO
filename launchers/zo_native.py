@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import json
 import math
+import os
 import subprocess
 from collections import defaultdict
 from functools import lru_cache
@@ -14,7 +15,8 @@ import torch
 from torch.nn import functional as F
 
 from acl_table1_tasks import ROWS, Task, client_partition
-from zo_native_shared import FEDKSEED_METHODS, SeedImportance, database, read, save, scheduled, server_update
+from zo_native_shared import (CENTRAL_METHODS, FEDAVG_ZO_METHODS, FEDKSEED_METHODS,
+                              SeedImportance, database, read, save, scheduled, server_update)
 
 FP32_CONFIG = Path(__file__).with_name('zo_native_fp32.json')
 
@@ -80,12 +82,13 @@ def local_step(weights, direction, seeds, loss, cfg, method, block, n):
     # The snapshot mode is an exact-center numerical control.
     anchor = (direction.snapshot(weights, block, n)
               if cfg['probe_restore'] == 'host-snapshot' else None)
-    central = method in FEDKSEED_METHODS
+    central = method in CENTRAL_METHODS
     ref = None if central else loss()
+    correction = weights.numel() if method == 'fedzo' else 1
     scalars = []
     terms = []
     for seed in seeds:
-        scale = 1 / direction.norm(int(seed)) if method == 'ours' else 1.
+        scale = 1 / direction.norm(int(seed)) if method in ('ours', 'fedzo') else 1.
         direction.apply(weights, [(seed, cfg['mu'] * scale)], block, n, anchor)
         plus = loss()
         if central:
@@ -101,7 +104,7 @@ def local_step(weights, direction, seeds, loss, cfg, method, block, n):
         if not math.isfinite(slope):
             raise FloatingPointError(f'nonfinite slope for seed {seed}')
         scalars.append(slope)
-        terms.append((seed, -cfg['lr'] * slope * scale / len(seeds)))
+        terms.append((seed, -cfg['lr'] * slope * scale * correction / len(seeds)))
     direction.apply(weights, terms, block, n, anchor)
     return scalars
 
@@ -137,6 +140,9 @@ class Protocol:
             if probabilities is not None and np.all(probabilities == probabilities[0]):
                 probabilities = None
             return rng.choice(self.pool, size=(self.n, self.cfg['local_steps'], 1), p=probabilities)
+        if self.method in FEDAVG_ZO_METHODS:
+            rng = np.random.default_rng([self.cfg['seed'], t, 161])
+            return rng.integers(0, 10**9, size=(self.n, self.cfg['local_steps'], self.cfg['directions']))
         family = 'ours' if self.method == 'ours' else 'decomfl'
         return scheduled(self.cfg, family, self.n, t)
 
@@ -178,6 +184,17 @@ class Protocol:
                 for row, slopes in zip(rows, scalars, strict=True):
                     terms = [(s, -lr * g / len(row)) for s, g in zip(row, slopes, strict=True)]
                     self.direction.apply(self.base, terms, self.block(i, t), self.n)
+        elif self.method in FEDAVG_ZO_METHODS:
+            # Equal local examples per client also make KDD's sample weights uniform.
+            # Reconstruct the mean of the model deltas from the deterministic directions.
+            coeff = defaultdict(float)
+            for packet in uploads:
+                for k, (row, slopes) in enumerate(zip(packet['seeds'], packet['slopes'], strict=True)):
+                    for j, (seed, slope) in enumerate(zip(row, slopes, strict=True)):
+                        gain = (self.base.numel() * packet['inverse_norms'][k][j]
+                                if self.method == 'fedzo' else 1.)
+                        coeff[seed] += -lr * slope * gain / (self.n * len(row))
+            self.direction.apply(self.base, list(coeff.items()))
         else:
             coeff = defaultdict(float)
             for rows, scalars in zip(seeds, values, strict=True):
@@ -193,7 +210,7 @@ class Protocol:
 
 
 @torch.inference_mode()
-def train(task, parts, cfg, method, db, width=262144, through_round=None):
+def train(task, parts, cfg, method, db, width=262144, through_round=None, snapshot=None):
     state = Protocol(method, task.flat, parts, cfg, width)
     last_round = cfg['rounds'] if through_round is None else through_round
     sample_count = min(cfg.get('server_update_samples', 0), state.base.numel())
@@ -203,7 +220,19 @@ def train(task, parts, cfg, method, db, width=262144, through_round=None):
         initial = state.base[indices].double()
     if read(db, 'e/0') is None:
         save(db, 'e/0', task.evaluate(cfg['eval_batch_size']))
-    for t in range(1, last_round + 1):
+    first_round = 1
+    if snapshot is not None and snapshot.exists():
+        saved = torch.load(snapshot, map_location='cpu', mmap=True, weights_only=True)
+        saved_round, weights = saved['round'], saved['weights']
+        if (not 1 <= saved_round <= cfg['rounds'] or weights.shape != state.base.shape
+                or weights.dtype != state.base.dtype or read(db, f'c/{saved_round}/{state.n - 1}') is None
+                or read(db, f'e/{saved_round}') is None):
+            raise RuntimeError(f'round snapshot does not match the packet checkpoint: {snapshot}')
+        state.base.copy_(weights)
+        del saved, weights
+        first_round = saved_round + 1
+        print(f'{method} loaded server weights from round {saved_round}', flush=True)
+    for t in range(first_round, last_round + 1):
         seeds = state.schedule(t)
         uploads = []
         for i, rows in enumerate(seeds):
@@ -222,6 +251,9 @@ def train(task, parts, cfg, method, db, width=262144, through_round=None):
                         return F.cross_entropy(task.scores(x), y).item()
                     packet['slopes'].append(local_step(task.flat, state.direction, row, loss, cfg, method,
                                                        state.block(i, t), state.n))
+                if method == 'fedzo':
+                    packet['inverse_norms'] = [[1 / state.direction.norm(int(s)) for s in row]
+                                               for row in rows]
                 save(db, key, packet)
             uploads.append(packet)
         record_update = sample_count and read(db, f'u/{t}') is None
@@ -248,7 +280,20 @@ def train(task, parts, cfg, method, db, width=262144, through_round=None):
                 if 'loss' in metrics and not math.isfinite(metrics['loss']):
                     raise FloatingPointError(f'nonfinite validation loss after round {t}')
                 save(db, f'e/{t}', metrics)
-        print(f'{method} completed round {t}', flush=True)
+            if snapshot is not None:
+                pending = snapshot.with_suffix('.tmp')
+                with pending.open('wb') as handle:
+                    torch.save({'round': t, 'weights': state.base}, handle)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(pending, snapshot)
+        if method in FEDAVG_ZO_METHODS:
+            step_queries = 2 if method == 'fedmezo' else cfg['directions'] + 1
+            queries = state.n * cfg['local_steps'] * step_queries
+            peak = torch.cuda.max_memory_allocated(task.flat.device) if task.flat.is_cuda else None
+            print(f'{method} completed round {t}, training_forwards={queries}, gpu_peak_bytes={peak}', flush=True)
+        else:
+            print(f'{method} completed round {t}', flush=True)
     return state
 
 
@@ -258,7 +303,7 @@ def main():
     p.add_argument('output', type=Path)
     p.add_argument('model', choices=['opt', 'llama'])
     p.add_argument('task', choices=ROWS)
-    p.add_argument('method', choices=['ours', 'decomfl', *FEDKSEED_METHODS, 'A'])
+    p.add_argument('method', choices=['ours', 'decomfl', *FEDKSEED_METHODS, *FEDAVG_ZO_METHODS, 'A'])
     p.add_argument('--lr', type=float, required=True)
     p.add_argument('--local-steps', type=int, help='number of sequential local optimizer steps')
     p.add_argument('--rounds', type=int)
@@ -297,6 +342,8 @@ def main():
         cfg['directions'] = 1
         if type(cfg['seed_pool']) is not int or not 1 <= cfg['seed_pool'] <= 10**11:
             p.error('seed_pool must be an integer in [1, 10**11]')
+    if args.method == 'fedmezo':
+        cfg['directions'] = 1
     if args.method == 'fedkseed-pro':
         clip = cfg.setdefault('bias_loss_clip', 1000.0)
         initial = cfg.setdefault('grad_initial', 0.0)
@@ -352,7 +399,8 @@ def main():
         elif manifest != identity:
             raise RuntimeError('checkpoint identity mismatch')
         if read(db, 'result') is None:
-            train(task, parts, cfg, args.method, db, through_round=through_round)
+            snapshot = folder / 'server.pt' if args.method == 'fedzo' else None
+            train(task, parts, cfg, args.method, db, through_round=through_round, snapshot=snapshot)
             if through_round == cfg['rounds']:
                 metrics = {t: read(db, f'e/{t}') for t in range(1, cfg['rounds'] + 1)}
                 best = max((t for t in metrics if metrics[t]), key=lambda t: metrics[t]['correct'])

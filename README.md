@@ -21,6 +21,12 @@ ACL Ours 的服务器重建使用 `eq6_literal`，ε=1e−8。第 1–5 轮 β=(
 - [三种子任务分配](configs/zo_native_baselines_3seeds.json) · [ACL LLaMA 队列](configs/zo_native_acl_llama_dual.json) · [ACL OPT 队列](configs/zo_native_acl_opt_parallel.json)
 - [70 轮动量表](configs/zo_native_acl_annealed_0p9_0p99_betas_70.json) · [已有检查点的续训清单](configs/zo_native_extend70.json)
 
+## FedZO 和 KDD FedMeZO
+
+按作者代码复现球面单侧 FedZO 和固定学习率的双侧 FedMeZO。复用上述两个模型、五项任务、三个种子及客户端设置。两种方法运行 70 轮，分别保留第 50、70 轮评估。FedZO 每步 51 次训练前向，FedMeZO 每步 2 次。
+
+[复现说明与出处](docs/fedzo_fedmezo.md) · [实验配置](configs/zo_native_fedzo_fedmezo.json) · [部署固定包](deployments/zo_native_fedzo_fedmezo_20261202)
+
 ## 新任务
 
 在 Linux CUDA 主机上建立独立环境。desktop 的 Python 3.12、PyTorch 2.9.1 (CUDA 12.8) 依赖定义与锁文件在 [configs/desktop_project](configs/desktop_project)。使用获准访问的基础版权重，准备一处项目状态目录和一张已分配的 GPU。
