@@ -15,6 +15,7 @@ def main():
     parser.add_argument('method', choices=['fedzo', 'fedmezo'])
     parser.add_argument('seed', type=int)
     parser.add_argument('--through-round', type=int)
+    parser.add_argument('--scalar-checkpoint', action='store_true')
     args = parser.parse_args()
     bundle = Path(__file__).resolve().parent
     cfg = json.loads((bundle / 'zo_native_fp32.json').read_text())
@@ -53,6 +54,8 @@ def main():
                '--upstream-dir', str(repo), '--model-folder', str(model)]
     if args.through_round is not None:
         command += ['--through-round', str(args.through_round)]
+    if args.scalar_checkpoint:
+        command.append('--scalar-checkpoint')
     os.execv(sys.executable, command)
 
 

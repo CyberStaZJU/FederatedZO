@@ -20,4 +20,6 @@
 
 已在 desktop 和 gpuserver 对最终训练代码运行 CPU 小模型检查，FedZO 与 FedMeZO 均通过密集公式、前向计数与中断恢复对照。三客户端、两本地步、三轮的断言查询数分别为 918 和 36，FedZO 从第 1 轮滚动快照重新加载后逐元素等于未中断运行。命令为 `python zo_native_verify.py --device cpu`，两台节点的日志均在 `logs/zo_native_fedzo_fedmezo_20261202/cpu-verify.log`。 [验证代码](../launchers/zo_native_verify.py)
 
-部署固定包为 `manifests/zo_native_fedzo_fedmezo_20261202/`。固定包含训练源文件、基础配置、复现配置、驱动、曲线读取与 `SHA256SUMS`。输出在 `runs/zo_native_fedzo_fedmezo_20261202/seed-<seed>/`。每个方法、模型、任务、种子组合只分配一次。gpuserver 的五个任务队列覆盖 OPT 的 28 组，desktop 覆盖 OPT SST‑2 主种子的两组和 LLaMA 的 30 组。Slurm 需求为单卡、9,216 MiB 主机内存，三小时接力采用新作业。 [队列入口](../launchers/zo_native_fedzo_fedmezo_queue.sh)
+desktop 和 gpuserver 使用 `manifests/zo_native_fedzo_fedmezo_20261202/`。AutoDL 使用 `manifests/zo_native_fedzo_fedmezo_autodl_20261202/`，运行时开启 `--scalar-checkpoint`。它保留每个客户端的 SQLite 记录、FedZO 逆范数和每次评估，使用确定性重放恢复服务器权重，节约 AutoDL 数据盘的 12 GiB 级稠密快照空间。两个固定包均带独立的 `SHA256SUMS`，使用相同算法和超参数。输出位于 `runs/<固定包名>/seed-<seed>/`。
+
+gpuserver 的五个 Slurm 入口（5930–5934）覆盖 OPT 的 28 组。每段使用单卡、9,216 MiB 主机内存，三小时到限前提交接力作业。desktop 保留 OPT SST‑2 主种子的两组和两对 LLaMA 主种子对照，共 6 组。AutoDL 五个实例接其余 26 组 LLaMA。分配按模型、任务、方法和种子唯一核对。启新 LLaMA 时，空闲显存需达到 16 GiB，AutoDL 的空闲主机内存（含 cgroup 约束）需达到 36 GiB，desktop 为 28 GiB。 [分配清单](../configs/zo_native_fedzo_fedmezo_dispatch.json) · [实际调度入口](../launchers/zo_native_fedzo_fedmezo_dispatch.py) · [Slurm 入口](../launchers/zo_native_fedzo_fedmezo_queue.sh)

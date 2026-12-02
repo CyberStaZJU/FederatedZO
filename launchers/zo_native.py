@@ -308,6 +308,8 @@ def main():
     p.add_argument('--local-steps', type=int, help='number of sequential local optimizer steps')
     p.add_argument('--rounds', type=int)
     p.add_argument('--through-round', type=int, help='stop at this round without changing the run identity')
+    p.add_argument('--scalar-checkpoint', action='store_true',
+                   help='use the replayable SQLite checkpoint without writing a dense FedZO snapshot')
     p.add_argument('--measure-server-updates', action='store_true',
                    help='record actual FP32 updates at 1,024 sampled ACL server coordinates')
     p.add_argument('--batch-size', type=int)
@@ -399,7 +401,7 @@ def main():
         elif manifest != identity:
             raise RuntimeError('checkpoint identity mismatch')
         if read(db, 'result') is None:
-            snapshot = folder / 'server.pt' if args.method == 'fedzo' else None
+            snapshot = folder / 'server.pt' if args.method == 'fedzo' and not args.scalar_checkpoint else None
             train(task, parts, cfg, args.method, db, through_round=through_round, snapshot=snapshot)
             if through_round == cfg['rounds']:
                 metrics = {t: read(db, f'e/{t}') for t in range(1, cfg['rounds'] + 1)}
