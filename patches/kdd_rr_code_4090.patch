@@ -1,0 +1,48 @@
+--- kdd_rr_train.py
++++ kdd_rr_code_4090.py
+@@ -119,6 +119,13 @@
+                   code_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                   versions={'torch':str(torch.__version__)},gpu=torch.cuda.get_device_name(),
+                   heldout=len(data['holdout']),client_sizes=list(map(len,data['clients'])))
++    if (task, seed, manifest['gpu']) != ('code', 0, 'NVIDIA GeForce RTX 4090'):
++        raise RuntimeError('this continuation is for the CodeAlpaca seed-zero 4090 run')
++    predecessor = dict(manifest, gpu='NVIDIA A100 80GB PCIe',
++                       code_sha256='53e13641e683b4b2cbf185708a4838ab9d9b3022194f63c81746dc2296703e14')
++    manifest['hardware_segments'] = [
++        dict(first=0,last=320,gpu=predecessor['gpu'],code_sha256=predecessor['code_sha256']),
++        dict(first=321,last=500,gpu=manifest['gpu'],code_sha256=manifest['code_sha256'])]
+     # All comparison arms use a fixed split and the same sample order per client.
+     def batch(idx):
+         x=data['input_ids'][idx][None,:].cuda()
+@@ -138,17 +145,20 @@
+         folder=experiment/method
+         folder.mkdir(exist_ok=True)
+         path=folder/'checkpoint.pt'
+-        if path.exists():
+-            state=torch.load(path,map_location='cuda',weights_only=True)
+-            if state['manifest']!=manifest:
+-                raise ValueError('checkpoint configuration differs')
+-            models[method]=state['weights']
+-            start[method]=state['round']
+-            histories[method]=state['history']
+-        else:
+-            models[method]=[p.clone() for p in params]
+-            start[method]=0
+-            histories[method]={}
++        if not path.exists():
++            raise FileNotFoundError(path)
++        state=torch.load(path,map_location='cuda',weights_only=True)
++        if state['manifest']==predecessor and state['round']==320:
++            torch._foreach_copy_(params,state['weights'])
++            boundary_loss=evaluate()
++            print(json.dumps(dict(method=method,boundary=320,
++                                  a100_loss=state['history'][320],rtx4090_loss=boundary_loss,
++                                  diagnostic_forwards=len(data['holdout']))),flush=True)
++        elif state['manifest']!=manifest:
++            raise ValueError('checkpoint configuration differs')
++        models[method]=state['weights']
++        start[method]=state['round']
++        histories[method]=state['history']
+         atomic_save(folder/'manifest.json',manifest)
+     initial=None
+     for t in range(min(start.values())+1,target_round+1):

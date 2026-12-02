@@ -1,5 +1,7 @@
 # FederatedZO
 
+Fed-GSM8K 与 Fed-CodeAlpaca 的 OpenLLaMA-3B v2 实验比较 FedMeZO、逐步换块、DeComFL 和 FedKSeed。每组 500 轮，使用三个配对种子。[训练设置与复现入口](docs/kdd_pair.md)
+
 在 OPT‑1.3B 和 LLaMA‑3.2‑3B 上做同步联邦全参数零阶微调。当前实验覆盖 SST‑2、SST‑5、MNLI、RTE、QNLI，主随机种子为 `20261130`，另外两个为 `20261201` 和 `20261202`。
 
 ## 正式实验设置

@@ -1,0 +1,135 @@
+--- kdd_rr_train.py
++++ kdd_rr_step_train.py
+@@ -14,27 +14,16 @@
+ from transformers import AutoTokenizer, AutoModelForCausalLM
+ 
+ RATES = {'dolly':1e-5, 'alpaca':1e-5, 'gsm8k':2.5e-5, 'code':2e-5}
+-ARMS = ('fedmezo', 'round_robin')
+-
+-
+-def region(offset, length, block, regular):
+-    if block is None:
+-        return [slice(None)]
+-    end = max(0, min(length, regular-offset))
+-    sections = [slice((block-offset)%3, end, 3)]
+-    if block == 2 and end < length:
+-        sections.append(slice(end, length))
+-    return sections
++ARMS = ('step_round_robin',)
+ 
+ 
+ class Directions:
+     def __init__(self, params, block):
+         self.params = params
+-        regular = sum(p.numel() for p in params)//3*3
+         self.sections = []
+         offset = 0
+         for p in params:
+-            self.sections.append(region(offset,p.numel(),block,regular))
++            self.sections.append([slice((block - offset) % 3, None, 3)])
+             offset += p.numel()
+ 
+     def change(self, seed, factor, slope=None):
+@@ -56,16 +45,13 @@
+     return zip(batch_ids,direction_rng.integers(10**9,size=30))
+ 
+ 
+-def aggregate(target, params, direction, block, client, weight=1/3):
+-    for out, p, sections in zip(target,params,direction.sections):
+-        if block is None:
+-            if client==0:
+-                out.copy_(p*weight)
+-            else:
+-                out.add_(p*weight)
+-        else:
+-            for s in sections:
+-                out.view(-1)[s].copy_(p.view(-1)[s])
++def step_block(client, step):
++    return (client + step) % 3
++
++
++def add_client_delta(combined, params, start):
++    for total, local, initial in zip(combined, params, start):
++        total.add_(local.float() - initial.float())
+ 
+ 
+ def atomic_save(path, data, binary=False):
+@@ -105,15 +91,17 @@
+     data=torch.load(root/'data'/f'{task}-{seed}.pt',map_location='cpu',weights_only=True)
+     assert data['masked_policy']=='upstream-skip'
+     lr=RATES[task]
+-    dirs={b:Directions(params,b) for b in (None,0,1,2)}
++    dirs={b:Directions(params,b) for b in range(3)}
+     experiment=root/'runs'/task/f'seed-{seed}'
+     experiment.mkdir(parents=True,exist_ok=True)
+-    lock=(experiment/'run.lock').open('a')
++    lock=(experiment/'step_round_robin.lock').open('a')
+     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+     models={}
+     start={}
+     histories={}
+-    manifest=dict(task=task,seed=seed,learning_rate=lr,clients=3,batch_size=1,local_steps=30,
++    manifest=dict(method="step_round_robin", block="(client+local_step)%3, zero based",
++                  aggregation="sum_client_deltas_fp32_then_fp16", shared_step_directions=True,
++                  training_forwards_per_round=180, task=task,seed=seed,learning_rate=lr,clients=3,batch_size=1,local_steps=30,
+                   max_rounds=500,eval_every=10,mu=.001,lora_rank=128,lora_alpha=256,
+                   trainable=sum(p.numel() for p in params),source_sha256=data['raw_sha256'],
+                   code_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+@@ -157,22 +145,24 @@
+                 continue
+             tick=time.monotonic()
+             weights=models[method]
+-            combined=[torch.empty_like(p) for p in weights]
++            combined=[p.float() for p in weights]
+             history=histories[method]
+             if not history:
+                 torch._foreach_copy_(params,weights)
+                 if initial is None:
+                     initial=evaluate()
++                    for reference in ("fedmezo", "round_robin"):
++                        metrics = json.loads((experiment/reference/"metrics.json").read_text())
++                        if initial != metrics["0"]:
++                            raise RuntimeError(f"initial loss differs from {reference}: {initial} != {metrics['0']}")
+                 history[0]=initial
+                 atomic_save(experiment/method/'metrics.json',history)
+-            schedules=[list(scheduled(seed,t,c,ids,method=='round_robin'))
++            schedules=[list(scheduled(seed,t,c,ids,True))
+                        for c,ids in enumerate(data['clients'])]
+-            counts=[sum(bool((data['labels'][i][1:]!=-100).any()) for i,_ in steps) for steps in schedules]
+             for client,steps in enumerate(schedules):
+-                block=(client+t-1)%3 if method=='round_robin' else None
+-                direction=dirs[block]
+                 torch._foreach_copy_(params,weights)
+-                for idx,noise_seed in steps:
++                for step,(idx,noise_seed) in enumerate(steps):
++                    direction=dirs[step_block(client,step)]
+                     x=batch(int(idx))
+                     direction.change(noise_seed,.001)
+                     plus=loss(x)
+@@ -185,13 +175,13 @@
+                             continue
+                         raise FloatingPointError((task,method,t,client,idx))
+                     direction.change(noise_seed,lr,slope)
+-                aggregate(combined,params,direction,block,client,counts[client]/sum(counts))
+-            models[method]=combined
++                add_client_delta(combined,params,weights)
++            models[method]=[total.to(p.dtype) for total,p in zip(combined,params)]
+             if t==1 or t%10==0 or t==target_round:
+-                torch._foreach_copy_(params,combined)
++                torch._foreach_copy_(params,models[method])
+                 history[t]=evaluate()
+                 folder=experiment/method
+-                atomic_save(folder/'checkpoint.pt',dict(weights=combined,round=t,history=history,manifest=manifest),True)
++                atomic_save(folder/'checkpoint.pt',dict(weights=models[method],round=t,history=history,manifest=manifest),True)
+                 atomic_save(folder/'metrics.json',history)
+             print(json.dumps(dict(task=task,method=method,round=t,train_forwards=t*180,
+                                   seconds=round(time.monotonic()-tick,3),heldout_loss=history.get(t))),flush=True)
+@@ -200,7 +190,7 @@
+ if __name__=='__main__':
+     parser=argparse.ArgumentParser()
+     parser.add_argument('root',type=Path)
+-    parser.add_argument('task',choices=RATES)
++    parser.add_argument('task',choices=['dolly'])
+     parser.add_argument('--seed',type=int,default=0)
+     parser.add_argument('--through-round',type=int,choices=range(1,501),default=500,metavar='1..500')
+     args=parser.parse_args()

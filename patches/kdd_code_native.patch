@@ -1,0 +1,61 @@
+--- kdd_gsm_native.py
++++ kdd_code_native.py
+@@ -1,4 +1,4 @@
+-"""Single-direction baselines under the seed-0 FedMeZO GSM8K protocol."""
++"""Single-direction baselines under the seed-0 FedMeZO CodeAlpaca protocol."""
+ import argparse
+ import fcntl
+ import hashlib
+@@ -13,7 +13,7 @@
+ import kdd_rr_train as kdd
+ import zo_native_shared as native
+ 
+-SPLIT_SHA = "938499984c9dad7f591dd00a6a9c2bdffd7df84a630518eef7087499a6c511ce"
++SPLIT_SHA = "686114f74d5bd7bbf81c4cacc275ed87a82a5e460ac6430ca63c55022ff32c7e"
+ BETA_FILE = "zo_native_acl_annealed_0p9_0p99_betas_50.json"
+ 
+ 
+@@ -40,11 +40,11 @@
+ 
+ @torch.inference_mode()
+ def run(root, method, through):
+-    folder = root / 'runs/gsm-native/seed-0' / method
++    folder = root / 'runs/code-native/seed-0' / method
+     folder.mkdir(parents=True, exist_ok=True)
+     lock = (folder / 'train.lock').open('a')
+     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+-    split = root / 'data/gsm8k-0.pt'
++    split = root / 'data/code-0.pt'
+     if digest(split) != SPLIT_SHA:
+         raise ValueError('data split changed')
+     data = torch.load(split, map_location='cpu', weights_only=True)
+@@ -52,9 +52,9 @@
+     params = [p for p in model.parameters() if p.requires_grad]
+     here = Path(__file__).resolve().parent
+     betas = json.loads((here / BETA_FILE).read_text())
+-    cfg = dict(seed=0, lr=kdd.RATES['gsm8k'], mu=.001, directions=1, local_steps=30,
++    cfg = dict(seed=0, lr=kdd.RATES['code'], mu=.001, directions=1, local_steps=30,
+                seed_pool=4096, epsilon=1e-8)
+-    manifest = dict(method=method, task='gsm8k', split_sha=SPLIT_SHA, clients=3, batch_size=1,
++    manifest = dict(method=method, task='code', split_sha=SPLIT_SHA, clients=3, batch_size=1,
+                     model='open_llama_3b_v2', model_revision='bce5d60d3b0c68318862270ec4e794d83308d80a',
+                     lora_rank=128, lora_alpha=256, lora_dropout=.05, dtype='float16',
+                     server_dtype='float32', client_sizes=list(map(len, data['clients'])),
+@@ -64,7 +64,7 @@
+                     early_stop_patience=0, maximum_rounds=500, eval_every=10,
+                     sources={p.name:digest(p) for p in (Path(__file__), Path(kdd.__file__),
+                              Path(native.__file__), here / BETA_FILE)}, **cfg)
+-    if len(data['clients']) != 3 or len(data['holdout']) != 75:
++    if len(data['clients']) != 3 or len(data['holdout']) != 60:
+         raise ValueError('unexpected split')
+     def loss(idx):
+         x = data['input_ids'][idx][None].cuda()
+@@ -156,7 +156,7 @@
+ if __name__ == '__main__':
+     parser = argparse.ArgumentParser()
+     parser.add_argument('root',type=Path)
+-    parser.add_argument('method',choices=['decomfl','fedkseed','ours'])
++    parser.add_argument('method',choices=['decomfl','fedkseed'])
+     parser.add_argument('through',type=int,choices=range(1,501),metavar='1..500')
+     args = parser.parse_args()
+     run(args.root,args.method,args.through)

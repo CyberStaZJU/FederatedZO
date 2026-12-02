@@ -1,0 +1,115 @@
+--- kdd_gsm_native.py
++++ kdd_native_multiseed.py
+@@ -1,7 +1,8 @@
+-"""Single-direction baselines under the seed-0 FedMeZO GSM8K protocol."""
++"""Single-direction baselines for paired training seeds on the fixed FedMeZO data splits."""
+ import argparse
+ import fcntl
+ import hashlib
++import os
+ import json
+ import math
+ import time
+@@ -13,7 +14,10 @@
+ import kdd_rr_train as kdd
+ import zo_native_shared as native
+ 
+-SPLIT_SHA = "938499984c9dad7f591dd00a6a9c2bdffd7df84a630518eef7087499a6c511ce"
++TASKS = {
++    "gsm8k": ("gsm-native", 75, "938499984c9dad7f591dd00a6a9c2bdffd7df84a630518eef7087499a6c511ce"),
++    "code": ("code-native", 60, "686114f74d5bd7bbf81c4cacc275ed87a82a5e460ac6430ca63c55022ff32c7e"),
++}
+ BETA_FILE = "zo_native_acl_annealed_0p9_0p99_betas_50.json"
+ 
+ 
+@@ -39,22 +43,38 @@
+ 
+ 
+ @torch.inference_mode()
+-def run(root, method, through):
+-    folder = root / 'runs/gsm-native/seed-0' / method
++def run(root, method, through, task, training_seed):
++    namespace, heldout, split_sha = TASKS[task]
++    folder = root / 'runs' / namespace / f'seed-{training_seed}' / method
+     folder.mkdir(parents=True, exist_ok=True)
+     lock = (folder / 'train.lock').open('a')
+     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+-    split = root / 'data/gsm8k-0.pt'
+-    if digest(split) != SPLIT_SHA:
++    split = root / 'data' / f'{task}-0.pt'
++    if digest(split) != split_sha:
+         raise ValueError('data split changed')
+     data = torch.load(split, map_location='cpu', weights_only=True)
+-    model, pad = kdd.build_model(root, 0)
++    if data["seed"] != 0 or data["task"] != task:
++        raise ValueError("unexpected data identity")
++    # Only one transient FP32 model load per device. Do not start on a busy GPU.
++    device = os.environ["CUDA_VISIBLE_DEVICES"]
++    with (root / "logs" / f"native-model-load-{device}.lock").open("a") as guard:
++        fcntl.flock(guard, fcntl.LOCK_EX)
++        while torch.cuda.mem_get_info()[0] < 14 * 1024**3:
++            time.sleep(12)
++        model, pad = kdd.build_model(root, training_seed)
++        if not os.environ.get("SLURM_JOB_ID"):
++            # Release fragmented loader allocations before concurrent training.
++            model.cpu()
++            torch.cuda.synchronize()
++            torch.cuda.empty_cache()
++            model.cuda()
++        torch.cuda.empty_cache()
+     params = [p for p in model.parameters() if p.requires_grad]
+     here = Path(__file__).resolve().parent
+     betas = json.loads((here / BETA_FILE).read_text())
+-    cfg = dict(seed=0, lr=kdd.RATES['gsm8k'], mu=.001, directions=1, local_steps=30,
++    cfg = dict(seed=training_seed, lr=kdd.RATES[task], mu=.001, directions=1, local_steps=30,
+                seed_pool=4096, epsilon=1e-8)
+-    manifest = dict(method=method, task='gsm8k', split_sha=SPLIT_SHA, clients=3, batch_size=1,
++    manifest = dict(method=method, task=task, data_split_seed=0, split_sha=split_sha, clients=3, batch_size=1,
+                     model='open_llama_3b_v2', model_revision='bce5d60d3b0c68318862270ec4e794d83308d80a',
+                     lora_rank=128, lora_alpha=256, lora_dropout=.05, dtype='float16',
+                     server_dtype='float32', client_sizes=list(map(len, data['clients'])),
+@@ -64,7 +84,7 @@
+                     early_stop_patience=0, maximum_rounds=500, eval_every=10,
+                     sources={p.name:digest(p) for p in (Path(__file__), Path(kdd.__file__),
+                              Path(native.__file__), here / BETA_FILE)}, **cfg)
+-    if len(data['clients']) != 3 or len(data['holdout']) != 75:
++    if len(data['clients']) != 3 or len(data['holdout']) != heldout:
+         raise ValueError('unexpected split')
+     def loss(idx):
+         x = data['input_ids'][idx][None].cuda()
+@@ -99,6 +119,7 @@
+     kdd.atomic_save(folder/'metrics.json',history)
+     print(json.dumps(dict(method=method, start=start, initial_loss=history[0],
+                           gpu=torch.cuda.get_device_name(),torch=str(torch.__version__))),flush=True)
++    deadline = float(os.environ.get('KDD_SEGMENT_END', 'inf'))
+     for t in range(start+1, through+1):
+         tick = time.monotonic()
+         rows = native.scheduled(cfg, method, 3, t)
+@@ -107,7 +128,7 @@
+         queries = 0
+         for client, ids in enumerate(data['clients']):
+             torch._foreach_copy_(params,weights)
+-            samples = kdd.scheduled(0,t,client,ids,False)
++            samples = kdd.scheduled(training_seed,t,client,ids,False)
+             for (idx,_), (seed,) in zip(samples,rows[client],strict=True):
+                 seed = int(seed)
+                 unit = inverse_norm(params,seed) if method == 'ours' else 1.
+@@ -151,12 +172,16 @@
+             kdd.atomic_save(folder/'metrics.json',history)
+         print(json.dumps(dict(method=method,round=t,training_forwards=queries,nonzero_slopes=nonzero,
+                               heldout_loss=history.get(t),seconds=round(time.monotonic()-tick,2))),flush=True)
++        if t in history and time.time() >= deadline:
++            break
+ 
+ 
+ if __name__ == '__main__':
+     parser = argparse.ArgumentParser()
+     parser.add_argument('root',type=Path)
+-    parser.add_argument('method',choices=['decomfl','fedkseed','ours'])
++    parser.add_argument('method',choices=['decomfl','fedkseed'])
++    parser.add_argument('task', choices=TASKS)
++    parser.add_argument('seed', type=int, choices=(1, 2))
+     parser.add_argument('through',type=int,choices=range(1,501),metavar='1..500')
+     args = parser.parse_args()
+-    run(args.root,args.method,args.through)
++    run(args.root,args.method,args.through,args.task,args.seed)
