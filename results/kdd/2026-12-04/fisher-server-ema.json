@@ -1,0 +1,28 @@
+{
+  "quota_expansion": true,
+  "train_seed": 0,
+  "split_seed": 0,
+  "total_rounds": 500,
+  "clients": 3,
+  "local_steps": 30,
+  "precision": "fp16",
+  "block_layout": "original_interleaved",
+  "mu": 0.001,
+  "fisher_max_tokens": 32,
+  "fisher_discount": 0.8,
+  "warmup_rounds": 6,
+  "eval_every": 10,
+  "quota_bounds": [
+    0,
+    20
+  ],
+  "arms": [
+    "step_fisher"
+  ],
+  "tasks": {
+    "dolly": 1e-05,
+    "code": 2e-05,
+    "gsm8k": 2.5e-05
+  },
+  "server_ema_beta": 0.9
+}
