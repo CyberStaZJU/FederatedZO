@@ -1,0 +1,42 @@
+{
+  "model": "OPT-1.3B",
+  "tuning": "full-parameter",
+  "tasks": [
+    "SST-2",
+    "SST-5",
+    "RTE",
+    "QNLI",
+    "MNLI matched"
+  ],
+  "methods": [
+    "FedMeZO",
+    "FedKSeed",
+    "DeComFL"
+  ],
+  "experiment_seeds": [
+    0,
+    1,
+    2
+  ],
+  "communication_rounds": 500,
+  "client_count": 20,
+  "clients_per_round": 5,
+  "client_sampling": "uniform without replacement",
+  "dirichlet_alpha": 1.0,
+  "local_steps": 10,
+  "batch_size": 4,
+  "local_learning_rate": 1e-06,
+  "perturbation_scale": 0.001,
+  "perturbation_precision": "FP32",
+  "zo_directions_per_local_step": 1,
+  "training_forwards_per_local_step": 2,
+  "training_forwards_per_round": 100,
+  "initial_eval_rounds": [
+    0,
+    1
+  ],
+  "evaluation_interval_rounds": 25,
+  "mnli_validation_split": "matched",
+  "upstream_decomfl_commit": "7fbab7725ae54c71f64019598da5b9c5d77656d8",
+  "training_entry_sha256": "fbe6599704ec6bd250a5850a58c19e9d0b5b8d9cfa7a8b04f67194014e87194f"
+}
