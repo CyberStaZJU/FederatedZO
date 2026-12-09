@@ -1,0 +1,299 @@
+{
+  "model": "OPT-1.3B",
+  "dataset": "SST-2",
+  "tuning": "full_parameter",
+  "rounds_shown": 200,
+  "validation_examples": 872,
+  "train_forwards_per_round": 100,
+  "eval_rounds": [
+    0,
+    1,
+    25,
+    50,
+    75,
+    100,
+    125,
+    150,
+    175,
+    200
+  ],
+  "paired_client_and_batch_schedule": true,
+  "common": {
+    "task": "sst2",
+    "seed": 0,
+    "clients": 20,
+    "active": 5,
+    "local_steps": 10,
+    "batch_size": 4,
+    "alpha": 1.0,
+    "lr": 1e-06,
+    "mu": 0.001,
+    "weight_dtype": "fp32"
+  },
+  "upstream": "7fbab7725ae54c71f64019598da5b9c5d77656d8",
+  "methods": {
+    "fisher": {
+      "label": "Fisher + step rotation",
+      "recorded_config": {
+        "model": "opt",
+        "directions": 1,
+        "rounds": 200,
+        "probe_restore": "exact_fp32",
+        "center_forwards_per_step": 0,
+        "quota_max": 2,
+        "fisher_calibration_rounds": 6,
+        "fisher_uniform_every": 10,
+        "fisher_history_decay": 0.8,
+        "fisher_refresh_rounds": 2,
+        "blocks": 20,
+        "aggregation": "sum_fp32_client_deltas",
+        "quota_rule": "max_fisher_utility_cap_2_balanced_2_or_3_visits_per_block",
+        "uniform_schedule": "spaced_active_slots_and_complementary_round_offsets"
+      },
+      "runtimes": [
+        {
+          "torch": "2.9.1+cu128",
+          "cuda": "12.8",
+          "triton": "3.5.1",
+          "networkx": "3.7",
+          "numpy": "2.3.4",
+          "gpu": "NVIDIA GeForce RTX 5090 D"
+        }
+      ],
+      "code_identity": {
+        "code": {
+          "opt_glue_block_pair.py": "3e8bce619f3878a75c0464a3231246bbb4fe2da1ed1099eec17422c5b4d9bf9e",
+          "opt_glue_block_pair_run.py": "359bea57428e75b2d5ede5f9b126bd4124e96a337937aea540937751022c03f1",
+          "opt_sst2_fisher_20c5a_policy.py": "9edc95890b50bbd03f9510e754fc32a28fabc7ebedead988f05f8bd84eb8a18b",
+          "opt_sst2_fisher_20c5a_run.py": "e8e9f57f83ff8142932a8571750f43a871d1634defbdbe4839789ccce8c47440"
+        },
+        "source_identity": "de172fa99fe0832183d44f38404ec637864af9974f6f99d63ef9b32e27ea1071"
+      },
+      "policy_rounds": {
+        "calibration": 6,
+        "fisher": 154,
+        "uniform_refresh": 40
+      }
+    },
+    "block_pair": {
+      "label": "Block-wise directional pairing",
+      "recorded_config": {
+        "model": "opt",
+        "directions": 1,
+        "rounds": 500,
+        "probe_restore": "exact_fp32",
+        "center_forwards_per_step": 0,
+        "blocks": [
+          "lower",
+          "upper"
+        ],
+        "pairing": true,
+        "history_rounds": 100,
+        "min_pair_observations": 4,
+        "pair_rule": "mean_plus_sample_se_then_negative_current_product",
+        "public_steps": 2,
+        "post_probe_local_steps": 8,
+        "direction_schedule": "public_then_individual_or_sorted_pair_per_block_step",
+        "aggregation": "shared_probe_update_then_mean_fp32_client_deltas"
+      },
+      "runtimes": [
+        {
+          "torch": "2.9.1+cu128",
+          "triton": "3.5.1",
+          "numpy": "2.3.4",
+          "networkx": "3.7",
+          "cuda": "12.8",
+          "gpu": "NVIDIA GeForce RTX 5090 D"
+        }
+      ],
+      "code_identity": {
+        "entry": "359bea57428e75b2d5ede5f9b126bd4124e96a337937aea540937751022c03f1",
+        "block_pair_entry": "3e8bce619f3878a75c0464a3231246bbb4fe2da1ed1099eec17422c5b4d9bf9e",
+        "code": {
+          "opt_sst2_20c200_policy.py": "166821537d8f31c7b3046957d0ce35b96c8213cb578a84b17e362915651721dd",
+          "zo_native_shared.py": "9d5deb451568198bf66afa65d67acb06f5111d2622e2d4d5472666cf6f8fa2d7",
+          "zo_cuda_directions.py": "ee285f481fb51ae733180a4fa14a2327e0e9b29875e1aa1b68004f86767ca694",
+          "opt_sst2_20c200.py": "489bc915349fdb96a3316d2853bb86e679bcb113304e126ba33a8ed2c0debbdd",
+          "acl_table1_tasks.py": "e21521167f01a99185d9a0ef4ded83cbb12179470b228d2cc34b52d140895ead",
+          "opt_sst2_fisher_10c200_policy.py": "3b51073ba1e3e7efe086efb8ec2d74dfed368aa34b15b5263c436864963b18af",
+          "opt_sst2_fisher_10c200.py": "97d824a8ca34b9cf84c8f367d4d918c058d26e393e81ad1afd2bad7dd3bd7bd8",
+          "opt_sst2_fedmezo_10c500.py": "1b8abe04f3a3c6483ea327b27e887aadf0379226500d242170d473e5697cd538"
+        }
+      },
+      "accepted_by_block": [
+        61,
+        67
+      ]
+    },
+    "block_independent": {
+      "label": "2+8 independent control",
+      "recorded_config": {
+        "model": "opt",
+        "directions": 1,
+        "rounds": 500,
+        "probe_restore": "exact_fp32",
+        "center_forwards_per_step": 0,
+        "blocks": [
+          "lower",
+          "upper"
+        ],
+        "pairing": false,
+        "history_rounds": 100,
+        "min_pair_observations": 4,
+        "pair_rule": "mean_plus_sample_se_then_negative_current_product",
+        "public_steps": 2,
+        "post_probe_local_steps": 8,
+        "direction_schedule": "public_then_individual_or_sorted_pair_per_block_step",
+        "aggregation": "shared_probe_update_then_mean_fp32_client_deltas"
+      },
+      "runtimes": [
+        {
+          "torch": "2.9.1+cu128",
+          "triton": "3.5.1",
+          "numpy": "2.3.4",
+          "networkx": "3.7",
+          "cuda": "12.8",
+          "gpu": "NVIDIA GeForce RTX 5090 D"
+        }
+      ],
+      "code_identity": {
+        "entry": "359bea57428e75b2d5ede5f9b126bd4124e96a337937aea540937751022c03f1",
+        "block_pair_entry": "3e8bce619f3878a75c0464a3231246bbb4fe2da1ed1099eec17422c5b4d9bf9e",
+        "code": {
+          "opt_sst2_20c200_policy.py": "166821537d8f31c7b3046957d0ce35b96c8213cb578a84b17e362915651721dd",
+          "zo_native_shared.py": "9d5deb451568198bf66afa65d67acb06f5111d2622e2d4d5472666cf6f8fa2d7",
+          "zo_cuda_directions.py": "ee285f481fb51ae733180a4fa14a2327e0e9b29875e1aa1b68004f86767ca694",
+          "opt_sst2_20c200.py": "489bc915349fdb96a3316d2853bb86e679bcb113304e126ba33a8ed2c0debbdd",
+          "acl_table1_tasks.py": "e21521167f01a99185d9a0ef4ded83cbb12179470b228d2cc34b52d140895ead",
+          "opt_sst2_fisher_10c200_policy.py": "3b51073ba1e3e7efe086efb8ec2d74dfed368aa34b15b5263c436864963b18af",
+          "opt_sst2_fisher_10c200.py": "97d824a8ca34b9cf84c8f367d4d918c058d26e393e81ad1afd2bad7dd3bd7bd8",
+          "opt_sst2_fedmezo_10c500.py": "1b8abe04f3a3c6483ea327b27e887aadf0379226500d242170d473e5697cd538"
+        }
+      }
+    },
+    "fedmezo": {
+      "label": "FedMeZO",
+      "recorded_config": {
+        "model": "opt",
+        "directions": 1,
+        "rounds": 400,
+        "probe_restore": "exact_fp32",
+        "center_forwards_per_step": 0,
+        "quota_max": 2,
+        "fisher_calibration_rounds": 6,
+        "fisher_uniform_every": 10,
+        "fisher_history_decay": 0.8,
+        "fisher_refresh_rounds": 2,
+        "blocks": 20,
+        "aggregation": "mean_fp32_client_deltas"
+      },
+      "runtimes": [
+        {
+          "torch": "2.9.1+cu128",
+          "triton": "3.5.1",
+          "numpy": "2.1.3",
+          "networkx": "3.7",
+          "cuda": "12.8",
+          "gpu": "NVIDIA GeForce RTX 4090 D"
+        }
+      ],
+      "code_identity": {
+        "entry": "25b9669f7b1c1e00122f8778c0f4024eb476fdb58fe11c6e4f3566b593ae6ab2",
+        "code": {
+          "opt_sst2_20c200_policy.py": "166821537d8f31c7b3046957d0ce35b96c8213cb578a84b17e362915651721dd",
+          "zo_native_shared.py": "9d5deb451568198bf66afa65d67acb06f5111d2622e2d4d5472666cf6f8fa2d7",
+          "zo_cuda_directions.py": "ee285f481fb51ae733180a4fa14a2327e0e9b29875e1aa1b68004f86767ca694",
+          "opt_sst2_20c200.py": "489bc915349fdb96a3316d2853bb86e679bcb113304e126ba33a8ed2c0debbdd",
+          "acl_table1_tasks.py": "e21521167f01a99185d9a0ef4ded83cbb12179470b228d2cc34b52d140895ead",
+          "opt_sst2_fisher_10c200_policy.py": "3b51073ba1e3e7efe086efb8ec2d74dfed368aa34b15b5263c436864963b18af",
+          "opt_sst2_fisher_10c200.py": "97d824a8ca34b9cf84c8f367d4d918c058d26e393e81ad1afd2bad7dd3bd7bd8",
+          "opt_sst2_fedmezo_10c500.py": "1b8abe04f3a3c6483ea327b27e887aadf0379226500d242170d473e5697cd538"
+        }
+      }
+    },
+    "fedkseed": {
+      "label": "FedKSeed",
+      "recorded_config": {
+        "model": "opt",
+        "directions": 1,
+        "rounds": 500,
+        "probe_restore": "exact_fp32",
+        "center_forwards_per_step": 0,
+        "quota_max": 2,
+        "fisher_calibration_rounds": 6,
+        "fisher_uniform_every": 10,
+        "fisher_history_decay": 0.8,
+        "fisher_refresh_rounds": 2,
+        "blocks": 20,
+        "aggregation": "mean_scalar_coefficients_by_seed",
+        "seed_pool": 4096,
+        "seed_sampling": "uniform_with_replacement"
+      },
+      "runtimes": [
+        {
+          "torch": "2.9.1+cu128",
+          "triton": "3.5.1",
+          "numpy": "2.1.3",
+          "networkx": "3.7",
+          "cuda": "12.8",
+          "gpu": "NVIDIA GeForce RTX 4090 D"
+        }
+      ],
+      "code_identity": {
+        "entry": "fbe6599704ec6bd250a5850a58c19e9d0b5b8d9cfa7a8b04f67194014e87194f",
+        "code": {
+          "acl_table1_tasks.py": "bcc3c9e2a83c6161b3c43ceafdea82c1640524b862531fe6c667c7a331d5ae0e",
+          "opt_sst2_fisher_10c200_policy.py": "3b51073ba1e3e7efe086efb8ec2d74dfed368aa34b15b5263c436864963b18af",
+          "zo_native_shared.py": "9d5deb451568198bf66afa65d67acb06f5111d2622e2d4d5472666cf6f8fa2d7",
+          "opt_sst2_20c200_policy.py": "166821537d8f31c7b3046957d0ce35b96c8213cb578a84b17e362915651721dd",
+          "opt_sst2_20c200.py": "3fa0b3874907967a286cbabb1962154dc11f6ad5a3f480cb66b3d276a2d8ee2a",
+          "opt_sst2_fedmezo_10c500.py": "1b8abe04f3a3c6483ea327b27e887aadf0379226500d242170d473e5697cd538",
+          "zo_cuda_directions.py": "ee285f481fb51ae733180a4fa14a2327e0e9b29875e1aa1b68004f86767ca694",
+          "opt_sst2_fisher_10c200.py": "97d824a8ca34b9cf84c8f367d4d918c058d26e393e81ad1afd2bad7dd3bd7bd8"
+        }
+      }
+    },
+    "decomfl": {
+      "label": "DeComFL",
+      "recorded_config": {
+        "model": "opt",
+        "directions": 1,
+        "rounds": 500,
+        "probe_restore": "exact_fp32",
+        "center_forwards_per_step": 0,
+        "quota_max": 2,
+        "fisher_calibration_rounds": 6,
+        "fisher_uniform_every": 10,
+        "fisher_history_decay": 0.8,
+        "fisher_refresh_rounds": 2,
+        "blocks": 20,
+        "aggregation": "mean_shared_slopes_then_sequential_replay",
+        "direction_schedule": "decomfl_shared_per_round_and_local_step"
+      },
+      "runtimes": [
+        {
+          "torch": "2.9.1+cu128",
+          "triton": "3.5.1",
+          "numpy": "2.1.3",
+          "networkx": "3.7",
+          "cuda": "12.8",
+          "gpu": "NVIDIA GeForce RTX 4090 D"
+        }
+      ],
+      "code_identity": {
+        "entry": "fbe6599704ec6bd250a5850a58c19e9d0b5b8d9cfa7a8b04f67194014e87194f",
+        "code": {
+          "opt_sst2_20c200_policy.py": "166821537d8f31c7b3046957d0ce35b96c8213cb578a84b17e362915651721dd",
+          "zo_native_shared.py": "9d5deb451568198bf66afa65d67acb06f5111d2622e2d4d5472666cf6f8fa2d7",
+          "opt_pair_decomfl.py": "714e622b8e986b50ff82a603da5c1fb8e4f53ff359a68595e0b05db1e1c78480",
+          "zo_cuda_directions.py": "ee285f481fb51ae733180a4fa14a2327e0e9b29875e1aa1b68004f86767ca694",
+          "opt_sst2_20c200.py": "e7439a5daf9608762b28c96c8f4c9b8d09566bbecc90589f264935baf88b074d",
+          "acl_table1_tasks.py": "bcc3c9e2a83c6161b3c43ceafdea82c1640524b862531fe6c667c7a331d5ae0e",
+          "opt_sst2_fisher_10c200_policy.py": "3b51073ba1e3e7efe086efb8ec2d74dfed368aa34b15b5263c436864963b18af",
+          "opt_sst2_fisher_10c200.py": "97d824a8ca34b9cf84c8f367d4d918c058d26e393e81ad1afd2bad7dd3bd7bd8",
+          "opt_sst2_fedmezo_10c500.py": "d1e0d8332ce0e3f923f30b5d12f958e3e7a3022c363165fbfdc97510518d1eb1"
+        }
+      }
+    }
+  }
+}
