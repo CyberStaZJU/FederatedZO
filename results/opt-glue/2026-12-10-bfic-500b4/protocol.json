@@ -1,0 +1,70 @@
+{
+  "model": "OPT-1.3B",
+  "tuning": "full-parameter",
+  "tasks": [
+    "SST-2",
+    "SST-5",
+    "MNLI matched",
+    "RTE",
+    "QNLI"
+  ],
+  "methods": [
+    "FedMeZO",
+    "FedKSeed",
+    "DeComFL",
+    "BFIC-Full"
+  ],
+  "experiment_seeds": [
+    0,
+    1,
+    2
+  ],
+  "communication_rounds": 500,
+  "client_count": 20,
+  "clients_per_round": 5,
+  "client_sampling": "uniform without replacement",
+  "dirichlet_alpha": 1.0,
+  "local_steps": 10,
+  "batch_size": 4,
+  "local_learning_rate": 1e-06,
+  "fedprox_mu": 0.001,
+  "lr_schedule": "constant",
+  "perturbation_scale": 0.001,
+  "perturbation_precision": "FP32",
+  "train_forwards_per_step": 2,
+  "train_forwards_per_round": 100,
+  "train_forwards_per_group": 50000,
+  "eval_rounds": [0, 1, 25, 50, 75, 100, 125, 150, 175, 200, 225, 250, 275, 300, 325, 350, 375, 400, 425, 450, 475, 500],
+  "eval_batch_size": {
+    "SST-2": 64,
+    "SST-5": 64,
+    "MNLI matched": 8,
+    "RTE": 8,
+    "QNLI": 8
+  },
+  "pair_scoring": "causal_label",
+  "pair_scoring_tasks": ["MNLI matched", "RTE", "QNLI"],
+  "reference_baseline_matrix": "results/opt-glue/2026-12-08-20c5a500",
+  "bfic": {
+    "codebook_size_K": 8,
+    "candidate_pool": 100,
+    "functional_sketch_dim": 64,
+    "block_count": 20,
+    "greedy_fraction": 0.8,
+    "beta": 0.85,
+    "epsilon_new": "random sign per step, recorded",
+    "direction_normalization": "c_t = 1/sqrt(mean(q_raw^2)+eps)",
+    "predictor": "forgetting RLS",
+    "state": "augmented Bayesian/Kalman",
+    "audit_rule": "bootstrap every 5 steps for 20 steps, then period 10 with trace/rank/error triggers",
+    "forwards_per_step": 2,
+    "candidate_scoring_forwards": 0
+  },
+  "hardware": [
+    "desktop RTX 5090D (SST-2, MNLI, SST-5 subset)",
+    "gpuserver RTX 4090 (SST-5, SST-2 seeds 1-2, QNLI seed 1)",
+    "AutoDL 53734 RTX 4090D (MNLI seed 2)",
+    "AutoDL 11074 RTX 4090D (QNLI seed 0)"
+  ],
+  "snapshot_time": "2026-12-11T08:10:00+08:00"
+}

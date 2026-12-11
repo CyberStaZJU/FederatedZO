@@ -2,6 +2,8 @@
 
 [最新 OPT-1.3B 五任务三种子进度](results/opt-glue/2026-12-08-20c5a500/README.md) · 20 端每轮抽 5 端，FedMeZO、FedKSeed、DeComFL，每组目标 500 轮。
 
+[BFIC-Full 在相同协议下的五任务结果与失效诊断](results/opt-glue/2026-12-10-bfic-500b4/README.md) · 与上条同协议（batch 4、500 轮、lr 1e−6），记录该臂在 MNLI / RTE / SST-5 上的后段回落及其与参数变化范数的对应关系。
+
 Fed-GSM8K 与 Fed-CodeAlpaca 的 OpenLLaMA-3B v2 实验比较 FedMeZO、逐步换块、DeComFL 和 FedKSeed。每组 500 轮，使用三个配对种子。[训练设置与复现入口](docs/kdd_pair.md) · [KDD 四任务后段余弦结果](results/kdd/2026-12-04-server-tail-cosine/README.md) · [KDD 三任务结果快照](results/kdd/2026-12-04/README.md)
 
 在 OPT‑1.3B 和 LLaMA‑3.2‑3B 上做同步联邦全参数零阶微调。当前实验覆盖 SST‑2、SST‑5、MNLI、RTE、QNLI，主随机种子为 `20261130`，另外两个为 `20261201` 和 `20261202`。

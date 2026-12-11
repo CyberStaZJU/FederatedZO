@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 716 646" width="716" height="646" font-family="system-ui,-apple-system,Segoe UI,sans-serif" role="img">
+<title>BFIC-Full versus FedMeZO, FedKSeed and DeComFL on five GLUE tasks</title>
+<rect width="716" height="646" fill="#ffffff"/>
+<text x="10" y="18" font-size="13" font-weight="600" fill="#111827">Validation accuracy, OPT-1.3B, batch 4, 500 rounds</text>
+<text x="50" y="44" font-size="11" font-weight="600" fill="#111827">SST-2 · seed 0</text>
+<line x1="50" y1="200.0" x2="348" y2="200.0" stroke="#e5e7eb"/>
+<text x="45" y="203.0" font-size="9" fill="#6b7280" text-anchor="end">45</text>
+<line x1="50" y1="164.0" x2="348" y2="164.0" stroke="#e5e7eb"/>
+<text x="45" y="167.0" font-size="9" fill="#6b7280" text-anchor="end">58</text>
+<line x1="50" y1="128.0" x2="348" y2="128.0" stroke="#e5e7eb"/>
+<text x="45" y="131.0" font-size="9" fill="#6b7280" text-anchor="end">70</text>
+<line x1="50" y1="92.0" x2="348" y2="92.0" stroke="#e5e7eb"/>
+<text x="45" y="95.0" font-size="9" fill="#6b7280" text-anchor="end">83</text>
+<line x1="50" y1="56.0" x2="348" y2="56.0" stroke="#e5e7eb"/>
+<text x="45" y="59.0" font-size="9" fill="#6b7280" text-anchor="end">96</text>
+<text x="348.0" y="212" font-size="9" fill="#6b7280" text-anchor="middle">0</text>
+<text x="273.5" y="212" font-size="9" fill="#6b7280" text-anchor="middle">125</text>
+<text x="199.0" y="212" font-size="9" fill="#6b7280" text-anchor="middle">250</text>
+<text x="124.5" y="212" font-size="9" fill="#6b7280" text-anchor="middle">375</text>
+<text x="50.0" y="212" font-size="9" fill="#6b7280" text-anchor="middle">500</text>
+<line x1="50" y1="56" x2="50" y2="200" stroke="#9ca3af"/>
+<line x1="50" y1="200" x2="348" y2="200" stroke="#9ca3af"/>
+<path d="M333.1,128.9 L318.2,97.8 L303.3,94.6 L288.4,84.9 L273.5,80.6 L258.6,76.4 L243.7,74.8 L228.8,71.6 L213.9,68.7 L199.0,69.0 L184.1,68.7 L169.2,68.7 L154.3,69.9 L139.4,69.0 L124.5,70.6 L109.6,71.6 L94.7,70.9 L79.8,69.9 L64.9,70.3 L50.0,72.2" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M333.1,135.1 L318.2,108.5 L303.3,96.5 L288.4,87.1 L273.5,86.8 L258.6,80.0 L243.7,77.1 L228.8,71.2 L213.9,71.6 L199.0,69.9 L184.1,70.6 L169.2,70.6 L154.3,69.6 L139.4,70.9 L124.5,69.3 L109.6,69.0 L94.7,71.9 L79.8,74.8 L64.9,73.8 L50.0,75.5" fill="none" stroke="#0d9488" stroke-width="1.2" stroke-linejoin="round"/>
+<path d="M333.1,136.7 L318.2,101.7 L303.3,90.1 L288.4,82.3 L273.5,74.5 L258.6,75.8 L243.7,72.5 L228.8,69.9 L213.9,69.9 L199.0,69.3 L184.1,69.0 L169.2,68.7 L154.3,70.3 L139.4,69.9 L124.5,70.9 L109.6,70.6 L94.7,68.0 L79.8,71.2 L64.9,68.0 L50.0,72.9" fill="none" stroke="#7c3aed" stroke-width="1.2" stroke-linejoin="round"/>
+<path d="M333.1,131.5 L318.2,102.0 L303.3,93.6 L288.4,81.0 L273.5,80.3 L258.6,73.8 L243.7,70.9 L228.8,73.2 L213.9,72.5 L199.0,71.2 L184.1,69.0 L169.2,68.0 L154.3,70.3 L139.4,68.0 L124.5,69.9 L109.6,70.3 L94.7,71.6 L79.8,70.9 L64.9,71.9 L50.0,71.9" fill="none" stroke="#d97706" stroke-width="1.2" stroke-linejoin="round"/>
+<text x="400" y="44" font-size="11" font-weight="600" fill="#111827">QNLI · seed 0</text>
+<line x1="400" y1="200.0" x2="698" y2="200.0" stroke="#e5e7eb"/>
+<text x="395" y="203.0" font-size="9" fill="#6b7280" text-anchor="end">48</text>
+<line x1="400" y1="164.0" x2="698" y2="164.0" stroke="#e5e7eb"/>
+<text x="395" y="167.0" font-size="9" fill="#6b7280" text-anchor="end">52</text>
+<line x1="400" y1="128.0" x2="698" y2="128.0" stroke="#e5e7eb"/>
+<text x="395" y="131.0" font-size="9" fill="#6b7280" text-anchor="end">55</text>
+<line x1="400" y1="92.0" x2="698" y2="92.0" stroke="#e5e7eb"/>
+<text x="395" y="95.0" font-size="9" fill="#6b7280" text-anchor="end">58</text>
+<line x1="400" y1="56.0" x2="698" y2="56.0" stroke="#e5e7eb"/>
+<text x="395" y="59.0" font-size="9" fill="#6b7280" text-anchor="end">62</text>
+<text x="698.0" y="212" font-size="9" fill="#6b7280" text-anchor="middle">0</text>
+<text x="623.5" y="212" font-size="9" fill="#6b7280" text-anchor="middle">125</text>
+<text x="549.0" y="212" font-size="9" fill="#6b7280" text-anchor="middle">250</text>
+<text x="474.5" y="212" font-size="9" fill="#6b7280" text-anchor="middle">375</text>
+<text x="400.0" y="212" font-size="9" fill="#6b7280" text-anchor="middle">500</text>
+<line x1="400" y1="56" x2="400" y2="200" stroke="#9ca3af"/>
+<line x1="400" y1="200" x2="698" y2="200" stroke="#9ca3af"/>
+<path d="M683.1,145.6 L668.2,132.8 L653.3,127.4 L638.4,129.9 L623.5,122.4 L608.6,140.1 L593.7,98.9 L578.8,121.3 L563.9,113.8 L549.0,97.2 L534.1,141.0 L519.2,113.1 L504.3,102.3 L489.4,138.5 L474.5,88.6 L459.6,112.0 L444.7,112.7 L429.8,129.6 L414.9,120.6 L400.0,94.6" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M683.1,164.6 L668.2,143.5 L653.3,133.2 L638.4,115.7 L623.5,114.0 L608.6,116.7 L593.7,111.7 L578.8,156.0 L563.9,101.6 L549.0,113.6 L534.1,114.7 L519.2,103.3 L504.3,101.2 L489.4,107.2 L474.5,93.6 L459.6,89.3 L444.7,86.9 L429.8,74.1 L414.9,64.1 L400.0,77.7" fill="none" stroke="#0d9488" stroke-width="1.2" stroke-linejoin="round"/>
+<path d="M683.1,135.5 L668.2,120.8 L653.3,127.0 L638.4,113.3 L623.5,108.9 L608.6,105.2 L593.7,119.5 L578.8,137.8 L563.9,102.9 L549.0,99.1 L534.1,96.3 L519.2,89.9 L504.3,85.7 L489.4,125.1 L474.5,86.5" fill="none" stroke="#7c3aed" stroke-width="1.2" stroke-linejoin="round"/>
+<path d="M683.1,149.4 L668.2,141.0 L653.3,134.4 L638.4,125.6 L623.5,136.7 L608.6,119.7 L593.7,116.3 L578.8,129.6 L563.9,116.8 L549.0,148.3 L534.1,106.5 L519.2,116.8 L504.3,121.5 L489.4,139.8 L474.5,87.3 L459.6,86.3 L444.7,106.5 L429.8,76.0 L414.9,66.0 L400.0,106.1" fill="none" stroke="#d97706" stroke-width="1.2" stroke-linejoin="round"/>
+<text x="50" y="240" font-size="11" font-weight="600" fill="#111827">QNLI · seed 2</text>
+<line x1="50" y1="396.0" x2="348" y2="396.0" stroke="#e5e7eb"/>
+<text x="45" y="399.0" font-size="9" fill="#6b7280" text-anchor="end">48</text>
+<line x1="50" y1="360.0" x2="348" y2="360.0" stroke="#e5e7eb"/>
+<text x="45" y="363.0" font-size="9" fill="#6b7280" text-anchor="end">52</text>
+<line x1="50" y1="324.0" x2="348" y2="324.0" stroke="#e5e7eb"/>
+<text x="45" y="327.0" font-size="9" fill="#6b7280" text-anchor="end">55</text>
+<line x1="50" y1="288.0" x2="348" y2="288.0" stroke="#e5e7eb"/>
+<text x="45" y="291.0" font-size="9" fill="#6b7280" text-anchor="end">58</text>
+<line x1="50" y1="252.0" x2="348" y2="252.0" stroke="#e5e7eb"/>
+<text x="45" y="255.0" font-size="9" fill="#6b7280" text-anchor="end">62</text>
+<text x="348.0" y="408" font-size="9" fill="#6b7280" text-anchor="middle">0</text>
+<text x="273.5" y="408" font-size="9" fill="#6b7280" text-anchor="middle">125</text>
+<text x="199.0" y="408" font-size="9" fill="#6b7280" text-anchor="middle">250</text>
+<text x="124.5" y="408" font-size="9" fill="#6b7280" text-anchor="middle">375</text>
+<text x="50.0" y="408" font-size="9" fill="#6b7280" text-anchor="middle">500</text>
+<line x1="50" y1="252" x2="50" y2="396" stroke="#9ca3af"/>
+<line x1="50" y1="396" x2="348" y2="396" stroke="#9ca3af"/>
+<path d="M333.1,366.1 L318.2,324.5 L303.3,344.7 L288.4,311.7 L273.5,321.1 L258.6,317.5 L243.7,325.0 L228.8,332.9 L213.9,340.1 L199.0,318.7 L184.1,325.9 L169.2,344.7 L154.3,301.4 L139.4,323.8 L124.5,292.5 L109.6,317.3 L94.7,362.0 L79.8,292.3 L64.9,310.9 L50.0,354.2" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M333.1,325.0 L318.2,316.6 L303.3,316.2 L288.4,315.7 L273.5,330.2 L258.6,307.1 L243.7,305.3 L228.8,295.7 L213.9,294.9 L199.0,302.7 L184.1,288.5 L169.2,305.5 L154.3,298.3 L139.4,295.7 L124.5,282.7 L109.6,346.0 L94.7,282.1 L79.8,308.9 L64.9,276.9 L50.0,294.4" fill="none" stroke="#0d9488" stroke-width="1.2" stroke-linejoin="round"/>
+<path d="M333.1,331.6 L318.2,327.5 L303.3,326.8 L288.4,314.5 L273.5,320.4 L258.6,305.9 L243.7,294.0 L228.8,292.3 L213.9,278.2 L199.0,291.4 L184.1,301.0 L169.2,297.1 L154.3,303.4 L139.4,295.5 L124.5,309.8 L109.6,328.8 L94.7,303.2 L79.8,302.3 L64.9,304.4 L50.0,305.5" fill="none" stroke="#7c3aed" stroke-width="1.2" stroke-linejoin="round"/>
+<path d="M333.1,341.6 L318.2,331.6 L303.3,339.2 L288.4,333.9 L273.5,347.1 L258.6,309.6 L243.7,306.6 L228.8,329.2 L213.9,316.8 L199.0,335.2 L184.1,316.4 L169.2,307.5 L154.3,302.8 L139.4,303.9 L124.5,294.4 L109.6,309.6 L94.7,299.8 L79.8,315.9 L64.9,299.6 L50.0,291.9" fill="none" stroke="#d97706" stroke-width="1.2" stroke-linejoin="round"/>
+<text x="400" y="240" font-size="11" font-weight="600" fill="#111827">MNLI · seed 0</text>
+<line x1="400" y1="396.0" x2="698" y2="396.0" stroke="#e5e7eb"/>
+<text x="395" y="399.0" font-size="9" fill="#6b7280" text-anchor="end">33</text>
+<line x1="400" y1="360.0" x2="698" y2="360.0" stroke="#e5e7eb"/>
+<text x="395" y="363.0" font-size="9" fill="#6b7280" text-anchor="end">36</text>
+<line x1="400" y1="324.0" x2="698" y2="324.0" stroke="#e5e7eb"/>
+<text x="395" y="327.0" font-size="9" fill="#6b7280" text-anchor="end">40</text>
+<line x1="400" y1="288.0" x2="698" y2="288.0" stroke="#e5e7eb"/>
+<text x="395" y="291.0" font-size="9" fill="#6b7280" text-anchor="end">44</text>
+<line x1="400" y1="252.0" x2="698" y2="252.0" stroke="#e5e7eb"/>
+<text x="395" y="255.0" font-size="9" fill="#6b7280" text-anchor="end">47</text>
+<text x="698.0" y="408" font-size="9" fill="#6b7280" text-anchor="middle">0</text>
+<text x="623.5" y="408" font-size="9" fill="#6b7280" text-anchor="middle">125</text>
+<text x="549.0" y="408" font-size="9" fill="#6b7280" text-anchor="middle">250</text>
+<text x="474.5" y="408" font-size="9" fill="#6b7280" text-anchor="middle">375</text>
+<text x="400.0" y="408" font-size="9" fill="#6b7280" text-anchor="middle">500</text>
+<line x1="400" y1="252" x2="400" y2="396" stroke="#9ca3af"/>
+<line x1="400" y1="396" x2="698" y2="396" stroke="#9ca3af"/>
+<path d="M683.1,361.1 L668.2,369.5 L653.3,348.2 L638.4,344.5 L623.5,365.8 L608.6,314.0 L593.7,324.4 L578.8,316.9 L563.9,309.2 L549.0,353.0 L534.1,309.7 L519.2,314.6 L504.3,361.1 L489.4,357.6 L474.5,322.4 L459.6,327.9 L444.7,344.4 L429.8,343.7 L414.9,338.6 L400.0,358.3" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M683.1,358.4 L668.2,327.2 L653.3,314.4 L638.4,314.5 L623.5,352.2 L608.6,322.7 L593.7,315.8 L578.8,315.2 L563.9,331.6 L549.0,325.7 L534.1,292.7 L519.2,289.1 L504.3,313.8 L489.4,303.0 L474.5,292.4 L459.6,297.6 L444.7,283.4 L429.8,307.3 L414.9,279.5 L400.0,278.9" fill="none" stroke="#0d9488" stroke-width="1.2" stroke-linejoin="round"/>
+<path d="M683.1,362.5 L668.2,351.4 L653.3,349.1 L638.4,329.2 L623.5,332.0 L608.6,316.5 L593.7,306.7 L578.8,291.0 L563.9,309.2 L549.0,305.8 L534.1,310.5 L519.2,319.5 L504.3,318.1 L489.4,312.7 L474.5,320.8 L459.6,323.9 L444.7,339.4 L429.8,334.4 L414.9,336.7 L400.0,329.2" fill="none" stroke="#7c3aed" stroke-width="1.2" stroke-linejoin="round"/>
+<path d="M683.1,348.9 L668.2,332.7 L653.3,329.9 L638.4,321.0 L623.5,324.9 L608.6,299.4 L593.7,289.0 L578.8,289.9 L563.9,274.1 L549.0,280.0 L534.1,295.0 L519.2,275.8 L504.3,274.1 L489.4,277.9 L474.5,270.8 L459.6,294.2 L444.7,275.2 L429.8,280.2 L414.9,274.8 L400.0,311.8" fill="none" stroke="#d97706" stroke-width="1.2" stroke-linejoin="round"/>
+<text x="50" y="436" font-size="11" font-weight="600" fill="#111827">MNLI · seed 2</text>
+<line x1="50" y1="592.0" x2="348" y2="592.0" stroke="#e5e7eb"/>
+<text x="45" y="595.0" font-size="9" fill="#6b7280" text-anchor="end">33</text>
+<line x1="50" y1="556.0" x2="348" y2="556.0" stroke="#e5e7eb"/>
+<text x="45" y="559.0" font-size="9" fill="#6b7280" text-anchor="end">36</text>
+<line x1="50" y1="520.0" x2="348" y2="520.0" stroke="#e5e7eb"/>
+<text x="45" y="523.0" font-size="9" fill="#6b7280" text-anchor="end">40</text>
+<line x1="50" y1="484.0" x2="348" y2="484.0" stroke="#e5e7eb"/>
+<text x="45" y="487.0" font-size="9" fill="#6b7280" text-anchor="end">44</text>
+<line x1="50" y1="448.0" x2="348" y2="448.0" stroke="#e5e7eb"/>
+<text x="45" y="451.0" font-size="9" fill="#6b7280" text-anchor="end">47</text>
+<text x="348.0" y="604" font-size="9" fill="#6b7280" text-anchor="middle">0</text>
+<text x="273.5" y="604" font-size="9" fill="#6b7280" text-anchor="middle">125</text>
+<text x="199.0" y="604" font-size="9" fill="#6b7280" text-anchor="middle">250</text>
+<text x="124.5" y="604" font-size="9" fill="#6b7280" text-anchor="middle">375</text>
+<text x="50.0" y="604" font-size="9" fill="#6b7280" text-anchor="middle">500</text>
+<line x1="50" y1="448" x2="50" y2="592" stroke="#9ca3af"/>
+<line x1="50" y1="592" x2="348" y2="592" stroke="#9ca3af"/>
+<path d="M333.1,522.4 L318.2,542.9 L303.3,524.5 L288.4,510.5 L273.5,518.3 L258.6,502.6 L243.7,514.5 L228.8,513.2 L213.9,526.7 L199.0,536.8 L184.1,519.5 L169.2,524.9 L154.3,535.3 L139.4,539.0 L124.5,544.8 L109.6,536.1 L94.7,542.7 L79.8,550.0 L64.9,573.6 L50.0,554.8" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M333.1,552.2 L318.2,545.1 L303.3,541.4 L288.4,530.9 L273.5,522.1 L258.6,524.4 L243.7,518.0 L228.8,503.5 L213.9,518.4 L199.0,523.0 L184.1,513.9 L169.2,516.2 L154.3,522.9 L139.4,510.5 L124.5,511.3 L109.6,515.2 L94.7,503.7 L79.8,503.7 L64.9,511.6 L50.0,501.1" fill="none" stroke="#0d9488" stroke-width="1.2" stroke-linejoin="round"/>
+<path d="M333.1,548.7 L318.2,559.4 L303.3,556.6 L288.4,548.5 L273.5,522.1 L258.6,523.6 L243.7,526.5 L228.8,506.2 L213.9,500.0 L199.0,498.9 L184.1,486.4 L169.2,499.7 L154.3,486.3 L139.4,482.1 L124.5,489.9 L109.6,500.1 L94.7,495.5 L79.8,493.4 L64.9,496.3 L50.0,482.9" fill="none" stroke="#7c3aed" stroke-width="1.2" stroke-linejoin="round"/>
+<path d="M333.1,540.0 L318.2,524.7 L303.3,533.5 L288.4,515.7 L273.5,496.0 L258.6,486.9 L243.7,500.7 L228.8,502.8 L213.9,499.2 L199.0,498.5 L184.1,468.4 L169.2,504.3 L154.3,493.5 L139.4,485.0 L124.5,459.9 L109.6,460.7 L94.7,460.3 L79.8,455.5 L64.9,461.4 L50.0,457.5" fill="none" stroke="#d97706" stroke-width="1.2" stroke-linejoin="round"/>
+<text x="400" y="436" font-size="11" font-weight="600" fill="#111827">RTE · seed 0</text>
+<line x1="400" y1="592.0" x2="698" y2="592.0" stroke="#e5e7eb"/>
+<text x="395" y="595.0" font-size="9" fill="#6b7280" text-anchor="end">47</text>
+<line x1="400" y1="556.0" x2="698" y2="556.0" stroke="#e5e7eb"/>
+<text x="395" y="559.0" font-size="9" fill="#6b7280" text-anchor="end">52</text>
+<line x1="400" y1="520.0" x2="698" y2="520.0" stroke="#e5e7eb"/>
+<text x="395" y="523.0" font-size="9" fill="#6b7280" text-anchor="end">57</text>
+<line x1="400" y1="484.0" x2="698" y2="484.0" stroke="#e5e7eb"/>
+<text x="395" y="487.0" font-size="9" fill="#6b7280" text-anchor="end">62</text>
+<line x1="400" y1="448.0" x2="698" y2="448.0" stroke="#e5e7eb"/>
+<text x="395" y="451.0" font-size="9" fill="#6b7280" text-anchor="end">67</text>
+<text x="698.0" y="604" font-size="9" fill="#6b7280" text-anchor="middle">0</text>
+<text x="623.5" y="604" font-size="9" fill="#6b7280" text-anchor="middle">125</text>
+<text x="549.0" y="604" font-size="9" fill="#6b7280" text-anchor="middle">250</text>
+<text x="474.5" y="604" font-size="9" fill="#6b7280" text-anchor="middle">375</text>
+<text x="400.0" y="604" font-size="9" fill="#6b7280" text-anchor="middle">500</text>
+<line x1="400" y1="448" x2="400" y2="592" stroke="#9ca3af"/>
+<line x1="400" y1="592" x2="698" y2="592" stroke="#9ca3af"/>
+<path d="M683.1,537.9 L668.2,532.7 L653.3,517.1 L638.4,519.7 L623.5,530.1 L608.6,530.1 L593.7,545.7 L578.8,566.5 L563.9,556.1 L549.0,571.7 L534.1,563.9 L519.2,561.3 L504.3,571.7 L489.4,561.3 L474.5,571.7 L459.6,558.7" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M683.1,550.9 L668.2,532.7 L653.3,530.1 L638.4,519.7 L623.5,506.8 L608.6,506.8 L593.7,506.8 L578.8,506.8 L563.9,504.1 L549.0,488.5 L534.1,501.5 L519.2,478.1 L504.3,491.1 L489.4,485.9 L474.5,496.3 L459.6,485.9 L444.7,470.3 L429.8,460.0 L414.9,483.4 L400.0,470.3" fill="none" stroke="#0d9488" stroke-width="1.2" stroke-linejoin="round"/>
+<path d="M683.1,548.3 L668.2,550.9 L653.3,543.1 L638.4,540.5 L623.5,545.7 L608.6,514.5 L593.7,496.3 L578.8,504.1 L563.9,496.3 L549.0,519.7 L534.1,509.3 L519.2,485.9 L504.3,501.5 L489.4,496.3 L474.5,504.1 L459.6,483.4 L444.7,496.3 L429.8,504.1 L414.9,488.5 L400.0,493.7" fill="none" stroke="#7c3aed" stroke-width="1.2" stroke-linejoin="round"/>
+<path d="M683.1,537.9 L668.2,540.5 L653.3,540.5 L638.4,535.3 L623.5,509.3 L608.6,511.9 L593.7,504.1 L578.8,511.9 L563.9,514.5 L549.0,514.5 L534.1,543.1 L519.2,493.7 L504.3,491.1 L489.4,493.7 L474.5,488.5 L459.6,491.1 L444.7,475.5 L429.8,498.9 L414.9,470.3 L400.0,506.8" fill="none" stroke="#d97706" stroke-width="1.2" stroke-linejoin="round"/>
+<line x1="12" y1="630" x2="28" y2="630" stroke="#2563eb" stroke-width="2.2"/>
+<text x="33" y="634" font-size="10" fill="#374151">BFIC-Full</text>
+<line x1="140" y1="630" x2="156" y2="630" stroke="#0d9488" stroke-width="1.2"/>
+<text x="161" y="634" font-size="10" fill="#374151">FedMeZO</text>
+<line x1="268" y1="630" x2="284" y2="630" stroke="#7c3aed" stroke-width="1.2"/>
+<text x="289" y="634" font-size="10" fill="#374151">FedKSeed</text>
+<line x1="396" y1="630" x2="412" y2="630" stroke="#d97706" stroke-width="1.2"/>
+<text x="417" y="634" font-size="10" fill="#374151">DeComFL</text>
+</svg>
