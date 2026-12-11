@@ -109,4 +109,4 @@ RTE seed 0 的 BFIC-Full 在第 400 轮后人工中止，未计入任何均值�
 
 ## 复现
 
-训练入口为一个自包含的 Python 包，逐轮写 SQLite（`records` 表 + `anchor_digest` + `verify_record`），`diagnostics.jsonl` 逐步骤落盘。跨机迁移后 `replay()` 逐轮校验通过，说明重放与机器无关。复现所需的协议常量、任务数据哈希与提示格式全部固定在 `protocol.json`，与历史 20c5a500 矩阵一致；两者只在方法集合上有差别。
+训练入口为一个自包含的 Python 包（[`bfic/`](../../../bfic/README.md)，方法说明见 [docs/bfic.md](../../../docs/bfic.md)），逐轮写 SQLite（`records` 表 + `anchor_digest` + `verify_record`），`diagnostics.jsonl` 逐步骤落盘。跨机迁移后 `replay()` 逐轮校验通过，说明重放与机器无关。复现所需的协议常量、任务数据哈希与提示格式全部固定在 `protocol.json`，与历史 20c5a500 矩阵一致；两者只在方法集合上有差别。
