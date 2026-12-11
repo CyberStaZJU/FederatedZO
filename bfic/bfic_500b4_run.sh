@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Run exactly one (task, arm, seed) group of bfic_glue_500b4_20261210.
-# Protocol: batch 4, 500 rounds, lr 1e-6, mu 1e-3, local_steps 10, 5-of-20
+# Run exactly one (task, arm, seed) group of bfic_glue_500b4_fix1_20261211.
+# Protocol: batch 4, 500 rounds, lr 1e-6, ZO radius mu 1e-3,
+# local_steps 10, 5-of-20
 # clients, constant schedule, 100 train forwards per round, 50,000 per group.
 # usage: bfic_500b4_run.sh <state_root> <python> <task> <arm> <seed>
 set -uo pipefail
@@ -9,7 +10,7 @@ py=${2:?provide python executable}
 task=${3:?provide task}
 arm=${4:?provide arm}
 seed=${5:?provide seed}
-tag=bfic_glue_500b4_20261210
+tag=bfic_glue_500b4_fix1_20261211
 pkg="$root/manifests/$tag"
 log="$root/logs/$tag"
 out="$root/runs/$tag/$task/seed-$seed/$arm"

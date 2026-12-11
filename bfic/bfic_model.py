@@ -24,9 +24,33 @@ from bfic_config import (K, FEATURE_DIM, N_CANDIDATES, RHO, GAMMA, BETA,
                          EVAL_BATCH_SIZE, PRIOR_VAR_H, PRIOR_VAR_R)
 from bfic_rng import SparseDirections, make_pool, stream, build_sample_indices
 from bfic_features import (inspect_layout, build_probes, probe_flat_indices,
-                           ActivationCache, feature_matrix, innovation_scores,
-                           standardize, effective_rank)
+                           ActivationCache, feature_matrix, compose_scale,
+                           innovation_scores, standardize, effective_rank,
+                           scoring_feature_masks)
 from bfic_state import ClientState
+
+
+def classification_diagnostics(logits, labels):
+    """Summarise a classification forward without adding another forward."""
+    if logits.ndim != 2:
+        raise ValueError(f"expected [batch, classes] logits, got {tuple(logits.shape)}")
+    labels = labels.to(dtype=torch.long)
+    predictions = logits.argmax(dim=-1)
+    true_logits = logits.gather(1, labels.view(-1, 1)).squeeze(1)
+    if logits.shape[1] > 1:
+        alternatives = logits.clone()
+        alternatives.scatter_(1, labels.view(-1, 1), -torch.inf)
+        margins = true_logits - alternatives.max(dim=1).values
+    else:
+        margins = true_logits
+    counts = torch.bincount(predictions, minlength=logits.shape[1])
+    return dict(
+        loss=float(F.cross_entropy(logits, labels).item()),
+        accuracy=float((predictions == labels).float().mean().item()),
+        margin=float(margins.mean().item()),
+        abs_margin=float(margins.abs().mean().item()),
+        predicted_counts=[int(v) for v in counts.detach().cpu().tolist()],
+    )
 
 
 class BFICModel:
@@ -57,11 +81,15 @@ class BFICModel:
         self.anomalies = 0
 
     # ------------------------------------------------------------------ helpers
-    def digest(self):
+    def sampled_digest(self):
         sample = self.server[::10007]
         if not torch.isfinite(sample).all().item():
             raise FloatingPointError("nonfinite sampled server weights")
         return hashlib.sha256(sample.contiguous().cpu().numpy().tobytes()).hexdigest()
+
+    def digest(self):
+        """Compatibility alias for older checkpoint replay callers."""
+        return self.sampled_digest()
 
     def _check(self, value, label):
         if not np.isfinite(value):
@@ -102,33 +130,72 @@ class BFICModel:
         all_seeds = pool + code_seeds
         t0 = time.perf_counter()
         if use_scoring:
-            features = feature_matrix(self.sparse, all_seeds, self.probes,
-                                      self.probe_indices, state.cache_values,
-                                      confidence)
+            raw = feature_matrix(self.sparse, all_seeds, self.probes,
+                                 self.probe_indices, state.cache_values,
+                                 confidence)
+            scale = compose_scale(raw[:len(pool)])
+            features = raw / scale
+            # Apply confidence after the shared scale. Applying it before
+            # normalisation would cancel the confidence factor.
+            features *= confidence
         else:
-            features = np.zeros((len(all_seeds), FEATURE_DIM), dtype=np.float64)
+            raw = np.zeros((len(all_seeds), FEATURE_DIM), dtype=np.float64)
+            scale = 1.0
+            features = raw
         self.timing["sketch"] += time.perf_counter() - t0
         phi_candidates = features[:len(pool)]
         phi_codes = (features[len(pool):] if use_scoring
-                     else state.history_features())
+                     else state.history_features() / scale)
 
-        # --- innovation score + online gain prediction
+        # --- determine the audit/sign path before scoring the full direction
+        audit, audit_reason = state.should_audit()
+        sign_rng = stream(self.seed, number, slot, step_index, SIGN_TAG)
+        eps_new = int(sign_rng.integers(0, 2)) * 2 - 1
+        beta_eff = 0.0 if audit else BETA
+        predictor_ready = state.rls_samples >= cfg.get("bfic", {}).get(
+            "ridge_min_samples", 8)
+        history_gate = float(state.predictor_gate if predictor_ready else 1.0)
+        predictor_fallback = bool(
+            not audit and predictor_ready and history_gate <= 0.0)
+        if predictor_fallback:
+            beta_eff = 1.0
+
         eps_rng = stream(self.seed, number, slot, step_index, EPSILON_TAG)
         epsilons = eps_rng.choice(np.asarray([-1.0, 1.0]), size=len(state.codes))
         w, b, a, posterior_sd = state.history_coefficients(RHO, GAMMA, epsilons)
+        if not audit:
+            a = history_gate * a
+        if predictor_fallback:
+            a = np.zeros_like(a)
         age_norm = float(np.mean([c["age"] for c in state.codes])) if state.codes else 0.0
         unc_norm = float(np.mean(posterior_sd) / np.sqrt(PRIOR_VAR_H)) if len(posterior_sd) else 0.0
+
+        phi_history = (phi_codes.T @ a if len(a)
+                       else np.zeros(FEATURE_DIM, dtype=np.float64))
+        phi_mixed = np.broadcast_to(
+            phi_history, (len(pool), FEATURE_DIM)).copy()
+        if not audit:
+            phi_mixed += beta_eff * eps_new * phi_candidates
+
+        # The update is -lr * s(q) * q, so the first-order descent proxy is
+        # invariant to q -> -q. Score the complete mixed direction used by
+        # the two signed forwards, including the sampled new sign.
         t0 = time.perf_counter()
         U, gram_status = innovation_scores(phi_candidates, phi_codes)
-        d_hat, sd = state.predict(phi_candidates, age_norm, unc_norm)
-        gain = d_hat - KAPPA_UNC * sd
-        score = standardize(gain) + LAMBDA_NOVELTY * standardize(U)
+        d_hat_mixed, sd_mixed = state.predict(phi_mixed, age_norm, unc_norm)
+        d_hat_candidate, sd_candidate = state.predict(
+            phi_candidates, age_norm, unc_norm)
+        predicted_descent = d_hat_mixed ** 2 - KAPPA_UNC * sd_mixed ** 2
+        score = standardize(predicted_descent) + LAMBDA_NOVELTY * standardize(U)
         score = np.nan_to_num(score, nan=0.0, posinf=0.0, neginf=0.0)
         self.timing["scoring"] += time.perf_counter() - t0
 
-        audit, audit_reason = state.should_audit()
         greedy_rng = stream(self.seed, number, slot, step_index, GREEDY_TAG)
-        use_greedy = (self.arm == "bfic_full" and use_scoring and not audit
+        greedy_enabled = bool(
+            self.arm == "bfic_full" and use_scoring and not audit
+            and predictor_ready and state.predictor_allows_greedy()
+            and not predictor_fallback)
+        use_greedy = (greedy_enabled
                       and float(greedy_rng.random()) < GREEDY_FRACTION)
         random_rng = stream(self.seed, number, slot, step_index, RANDOM_TAG)
         selected = int(np.argmax(score)) if use_greedy else int(random_rng.integers(0, len(pool)))
@@ -137,14 +204,12 @@ class BFICModel:
         rank = int(1 + np.sum(score > score[selected]))
 
         # --- additive combined direction (coefficients recorded for replay)
-        sign_rng = stream(self.seed, number, slot, step_index, SIGN_TAG)
-        eps_new = int(sign_rng.integers(0, 2)) * 2 - 1
         terms = [(int(c["seed"]), float(a[i])) for i, c in enumerate(state.codes)]
-        beta_eff = 0.0 if audit else BETA
         if not audit:
             terms.append((int(pool[selected]), beta_eff * eps_new))
         if not terms:
             raise RuntimeError("empty combined direction")
+        state.touch_history()
 
         t0 = time.perf_counter()
         c_t, raw_second_moment, block_scales = self.sparse.norm_scale(
@@ -156,12 +221,15 @@ class BFICModel:
         inputs, labels = self.task.batch("train", indices)
         self.step_anchor.copy_(self.weights)
         losses = []
-        self.collector.begin_forwards()
+        train_stats = []
+        self.collector.begin_forwards(scoring_feature_masks(inputs))
         try:
             for sign in (1, -1):
                 self.weights.copy_(self.step_anchor)
                 self._apply(terms, sign * cfg["mu"] * c_t)
-                losses.append(F.cross_entropy(self.task.scores(inputs), labels).item())
+                logits = self.task.scores(inputs)
+                train_stats.append(classification_diagnostics(logits, labels))
+                losses.append(train_stats[-1]["loss"])
                 self.num_forwards += 1
         finally:
             self.collector.end_forwards(number)
@@ -179,25 +247,43 @@ class BFICModel:
         self.timing["combine"] += time.perf_counter() - t0
 
         y = slope / c_t                       # normalised directional derivative
-        phi_new = phi_candidates[selected] if not audit else np.zeros(FEATURE_DIM)
-        phi_q = (phi_codes.T @ a if len(a) else np.zeros(FEATURE_DIM))
-        if not audit:
-            phi_q = phi_q + beta_eff * eps_new * phi_new
+        # The codebook stores RAW features: a later step may compose the stored
+        # directions with a different shared scale, and raw rows stay additive.
+        phi_new = (raw[selected] if not audit else np.zeros(FEATURE_DIM))
+        phi_q = phi_mixed[selected]
         predictor_x = state.predictor_features(phi_q, age_norm, unc_norm)
 
         kalman_row = np.concatenate([a, [beta_eff * eps_new]]) if not audit else a
-        prior_mean = float(d_hat[selected]) if (not audit and state.rls_samples >= 8) else 0.0
-        prior_var = float(min(max(sd[selected] ** 2, 1.0), PRIOR_VAR_R)) if not audit else 0.0
+        prior_mean = (float(d_hat_candidate[selected])
+                      if (not audit and state.rls_samples >= 8) else 0.0)
+        prior_var = (float(min(max(sd_candidate[selected] ** 2, 1.0), PRIOR_VAR_R))
+                     if not audit else 0.0)
         kalman = state.kalman_observe(kalman_row, y, has_new=not audit,
                                       new_prior_mean=prior_mean,
-                                      new_prior_var=prior_var)
-        prediction_error = state.rls_observe(predictor_x, y, float(d_hat[selected]))
+                                      new_prior_var=prior_var,
+                                      new_seed=(int(pool[selected]) if not audit else None))
+        quality = state.observe_predictor_quality(
+            y, float(d_hat_mixed[selected]),
+            exploratory=(not audit and not use_greedy and use_scoring))
+        prediction_error = state.rls_observe(
+            predictor_x, y, float(d_hat_mixed[selected]))
 
         eviction = None
+        code_admitted = False
+        code_inserted = False
+        admission_reason = "audit"
         if not audit:
-            eviction, _ = state.insert(pool[selected], phi_new,
-                                       kalman["new_mean"], kalman["new_var"],
-                                       kalman["full_P"], number, step_index)
+            code_admitted, admission_reason = state.admit_code(phi_new, U[selected])
+            if code_admitted:
+                before_codes = len(state.codes)
+                eviction, _ = state.insert(
+                    pool[selected], phi_new, kalman["new_mean"], kalman["new_var"],
+                    kalman["full_P"], number, step_index, reason=admission_reason,
+                    global_step=state.total_steps)
+                code_inserted = (len(state.codes) > before_codes
+                                 if before_codes < K else eviction is not None)
+                if not code_inserted:
+                    admission_reason = "minimum_lifetime"
         state.total_steps += 1
         if audit:
             state.audits += 1
@@ -206,7 +292,7 @@ class BFICModel:
         # --- diagnostics
         coeff_norm = float(np.sqrt(sum(coef * coef for _, coef in terms)))
         param_change = abs(cfg["lr"] * slope * c_t) * coeff_norm * np.sqrt(self.weights.numel())
-        rank_rows = effective_rank(list(state.measurement_rows))
+        rank_rows = state.measurement_rank()
         self._check(param_change, "param_change")
         row = dict(
             record_type="step",
@@ -216,13 +302,28 @@ class BFICModel:
             base_seed=int(base_seed), n_candidates=len(pool),
             selected_index=selected, selected_seed=int(pool[selected]),
             score_rank=rank, greedy_index=greedy_index,
-            predicted_gain=float(d_hat[selected]), predicted_sd=float(sd[selected]),
+            greedy_enabled=greedy_enabled,
+            predictor_ready=predictor_ready,
+            predictor_gate=float(state.predictor_gate),
+            history_gate=history_gate,
+            predictor_fallback=predictor_fallback,
+            predicted_gain=float(d_hat_mixed[selected]),
+            predicted_sd=float(sd_mixed[selected]),
+            predicted_candidate_derivative=float(d_hat_candidate[selected]),
+            predicted_candidate_sd=float(sd_candidate[selected]),
+            predicted_mixed_derivative=float(d_hat_mixed[selected]),
+            predicted_mixed_sd=float(sd_mixed[selected]),
+            predicted_descent=float(predicted_descent[selected]),
             innovation_U=float(U[selected]), score=float(score[selected]),
             score_max=float(score.max()), score_min=float(score.min()),
             score_mean=float(score.mean()), score_std=float(score.std()),
             greedy_minus_random_score=float(score[greedy_index] - score[selected]),
             actual_normalized_slope=float(y), raw_slope=float(slope),
             prediction_error=float(prediction_error),
+            predictor_quality_advantage=(
+                None if quality is None else quality["advantage"]),
+            predictor_quality_status=(
+                None if quality is None else quality["status"]),
             audit_error=float(kalman["innovation"]) if audit else None,
             rho=RHO, gamma=GAMMA, beta=beta_eff, epsilon_new=eps_new,
             exploitation_weight=float(np.linalg.norm(RHO * w)),
@@ -237,6 +338,19 @@ class BFICModel:
             measurement_effective_rank=rank_rows,
             codebook_size=len(state.codes), cache_confidence=float(confidence),
             cache_stale=bool(stale), gram_status=gram_status,
+            code_admitted=bool(code_admitted), code_inserted=bool(code_inserted),
+            admission_reason=admission_reason,
+            train_loss_plus=float(train_stats[0]["loss"]),
+            train_loss_minus=float(train_stats[1]["loss"]),
+            train_loss_mean=float(np.mean([v["loss"] for v in train_stats])),
+            train_accuracy_plus=float(train_stats[0]["accuracy"]),
+            train_accuracy_minus=float(train_stats[1]["accuracy"]),
+            train_margin_plus=float(train_stats[0]["margin"]),
+            train_margin_minus=float(train_stats[1]["margin"]),
+            train_margin_mean=float(np.mean([v["margin"] for v in train_stats])),
+            train_abs_margin_mean=float(np.mean([v["abs_margin"] for v in train_stats])),
+            train_pred_counts_plus=train_stats[0]["predicted_counts"],
+            train_pred_counts_minus=train_stats[1]["predicted_counts"],
             forwards=2, eval_forwards=0,
             evicted_seed=(eviction or {}).get("evicted_seed"),
             inserted_seed=(eviction or {}).get("inserted_seed"),
@@ -301,7 +415,7 @@ class BFICModel:
         return dict(round=int(number), clients=clients,
                     train_forwards=self.num_forwards,
                     seconds=time.monotonic() - start,
-                    anchor_digest=self.digest())
+                    anchor_sampled_digest=self.sampled_digest())
 
     # ------------------------------------------------------------------ eval
     def evaluate(self):
@@ -327,7 +441,10 @@ class BFICModel:
                     for s, c in terms])
             self.collect_client_delta()
         self.aggregate()
-        if self.digest() != record["anchor_digest"]:
+        expected = record.get("anchor_sampled_digest", record.get("anchor_digest"))
+        if expected is None:
+            raise RuntimeError("checkpoint record has no sampled anchor digest")
+        if self.sampled_digest() != expected:
             raise RuntimeError(f"checkpoint replay mismatch at round {record['round']}")
 
     # ------------------------------------------------------------------ states

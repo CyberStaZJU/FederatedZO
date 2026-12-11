@@ -17,10 +17,16 @@ from bfic_config import (K, FEATURE_DIM, PRIOR_VAR_H, PRIOR_VAR_R, R_OBS,
                          KALMAN_JITTER, RIDGE_LAMBDA, RIDGE_FORGET,
                          RIDGE_MIN_SAMPLES, RIDGE_SIGMA2, AUDIT_MIN_CODES,
                          AUDIT_BOOTSTRAP_STEPS, AUDIT_BOOTSTRAP_EVERY,
-                         AUDIT_PERIOD, AUDIT_TRACE_RATIO, AUDIT_RANK_GAP,
+                         AUDIT_PERIOD, AUDIT_FIXED_PERIOD, AUDIT_TRACE_RATIO,
+                         AUDIT_RANK_GAP,
                          AUDIT_ERROR_RATIO, EVICT_REDUNDANCY, EVICT_AGE,
                          EVICT_UNCERTAINTY, EVICT_RECENCY, CACHE_STALE_ROUNDS,
                          CACHE_STALE_CONFIDENCE, CACHE_FRESH_CONFIDENCE, IN_COORDS)
+from bfic_config import (CODE_MIN_LIFETIME, CODE_ADMISSION_MIN_INNOVATION,
+                         CODE_ADMISSION_MAX_ABS_CORRELATION, PREDICTOR_WINDOW,
+                         PREDICTOR_MIN_EXPLORATION, PREDICTOR_BAD_STREAK,
+                         PREDICTOR_GOOD_STREAK, PREDICTOR_GATE_STEP,
+                         PREDICTOR_GREEDY_MIN_GATE)
 from bfic_features import effective_rank
 
 PRED_DIM = FEATURE_DIM + 2  # functional feature + age + posterior uncertainty
@@ -37,6 +43,7 @@ class ClientState:
         self.rls_sigma2 = RIDGE_SIGMA2
         self.recent_errors = deque(maxlen=32)
         self.measurement_rows = deque(maxlen=32)
+        self.measurement_seed_rows = deque(maxlen=32)
         self.error_scale = 1.0
         self.last_round = 0
         self.total_steps = 0
@@ -46,6 +53,11 @@ class ClientState:
         self.cache_valid = False
         self.cache_last_round = 0
         self.cache_confidence_current = 0.0
+        self.predictor_gate = 1.0
+        self.predictor_good_streak = 0
+        self.predictor_bad_streak = 0
+        self.predictor_squared_errors = deque(maxlen=PREDICTOR_WINDOW)
+        self.predictor_zero_errors = deque(maxlen=PREDICTOR_WINDOW)
 
     def cache_confidence(self, round_number):
         """Return (confidence, stale). Stale -> random candidate selection."""
@@ -73,6 +85,7 @@ class ClientState:
             k = len(self.codes)
             if k:
                 self.P = self.P + Q_PROCESS_PER_ROUND * gap * np.eye(k)
+                self._sync_code_variances()
             self.last_round = int(round_number)
 
     # ---------------- history exploitation / identification ----------------
@@ -131,9 +144,67 @@ class ClientState:
         self.error_scale = 0.99 * self.error_scale + 0.01 * abs(error)
         return error
 
+    def observe_predictor_quality(self, y, predicted, exploratory):
+        """Update the hysteretic gate from random out-of-sample probes."""
+        if not exploratory:
+            return None
+        predicted_error = float((float(y) - float(predicted)) ** 2)
+        zero_error = float(float(y) ** 2)
+        self.predictor_squared_errors.append(predicted_error)
+        self.predictor_zero_errors.append(zero_error)
+        if len(self.predictor_squared_errors) < PREDICTOR_MIN_EXPLORATION:
+            return dict(predicted_error=predicted_error, zero_error=zero_error,
+                        advantage=None, status="warming")
+        predicted_mean = float(np.mean(self.predictor_squared_errors))
+        zero_mean = float(np.mean(self.predictor_zero_errors))
+        advantage = zero_mean - predicted_mean
+        if predicted_mean <= 0.95 * max(zero_mean, 1e-12):
+            self.predictor_good_streak += 1
+            self.predictor_bad_streak = 0
+        else:
+            self.predictor_bad_streak += 1
+            self.predictor_good_streak = 0
+        if self.predictor_bad_streak >= PREDICTOR_BAD_STREAK:
+            self.predictor_gate = max(0.0, self.predictor_gate - PREDICTOR_GATE_STEP)
+            self.predictor_bad_streak = 0
+        elif self.predictor_good_streak >= PREDICTOR_GOOD_STREAK:
+            self.predictor_gate = min(1.0, self.predictor_gate + PREDICTOR_GATE_STEP)
+            self.predictor_good_streak = 0
+        status = "useful" if advantage > 0 else "zero_baseline"
+        return dict(predicted_error=predicted_error, zero_error=zero_error,
+                    advantage=advantage, status=status)
+
+    def predictor_allows_greedy(self):
+        return self.predictor_gate >= PREDICTOR_GREEDY_MIN_GATE
+
+    def touch_history(self):
+        for code in self.codes:
+            code["last_step"] = int(self.total_steps)
+
+    def admit_code(self, feature, innovation):
+        """Decide whether a probed direction earns history storage."""
+        k = len(self.codes)
+        if k < min(K, AUDIT_MIN_CODES):
+            return True, "bootstrap_capacity"
+        if float(innovation) < CODE_ADMISSION_MIN_INNOVATION:
+            return False, "insufficient_innovation"
+        vector = np.asarray(feature, dtype=np.float64)
+        norm = float(np.linalg.norm(vector))
+        if norm <= 0:
+            return False, "zero_feature"
+        existing = np.asarray([c["feature"] for c in self.codes], dtype=np.float64)
+        norms = np.linalg.norm(existing, axis=1) * norm
+        correlations = np.divide(existing @ vector, norms,
+                                  out=np.zeros(len(existing)), where=norms > 0)
+        if len(correlations) and float(np.max(np.abs(correlations))) > CODE_ADMISSION_MAX_ABS_CORRELATION:
+            return False, "redundant_feature"
+        if k >= K and self._eviction_index() is None:
+            return False, "minimum_lifetime"
+        return True, "novel_feature"
+
     # ---------------- augmented Kalman observation ----------------
     def kalman_observe(self, coeffs, y, has_new=True, new_prior_mean=0.0,
-                       new_prior_var=PRIOR_VAR_R):
+                       new_prior_var=PRIOR_VAR_R, new_seed=None):
         k = len(self.codes)
         n = k + (1 if has_new else 0)
         if len(coeffs) != n:
@@ -144,6 +215,8 @@ class ClientState:
         if k:
             P[:k, :k] = self.P
         if has_new:
+            if new_seed is None:
+                raise ValueError("new_seed is required for augmented observations")
             P[k, k] = new_prior_var
         P += 1.0 * np.eye(n)
         A = np.asarray(coeffs, dtype=np.float64)
@@ -164,9 +237,16 @@ class ClientState:
             code["mean"] = float(x[i])
             code["var"] = float(max(P[i, i], KALMAN_JITTER))
         self.P = P[:k, :k].copy()
+        self._sync_code_variances()
         padded = np.zeros(K + 1, dtype=np.float64)
         padded[:n] = A
         self.measurement_rows.append(padded)
+        seed_row = np.full(K + 1, -1, dtype=np.int64)
+        active_seeds = [int(c["seed"]) for c in self.codes]
+        if has_new and new_seed is not None:
+            active_seeds.append(int(new_seed))
+        seed_row[:len(active_seeds)] = np.asarray(active_seeds, dtype=np.int64)
+        self.measurement_seed_rows.append(seed_row)
         return dict(innovation=innovation, S=S, min_eig=smallest,
                     posterior_trace=float(np.trace(P)),
                     new_mean=float(x[k]) if has_new else None,
@@ -175,11 +255,13 @@ class ClientState:
 
     # ---------------- insertion / eviction ----------------
     def insert(self, seed, feature, mean, var, full_P, round_number,
-               local_step, reason="new_direction"):
+               local_step, reason="new_direction", global_step=None):
         k = len(self.codes)
         record = None
         if k >= K:
             evict = self._eviction_index()
+            if evict is None:
+                return None, self.P
             old = self.codes[evict]
             record = dict(
                 client_id=self.client_id, round=int(round_number),
@@ -203,17 +285,33 @@ class ClientState:
         new_codes.append(dict(seed=int(seed),
                               feature=np.asarray(feature, dtype=np.float64),
                               mean=float(mean), var=float(var), age=0,
-                              audits=0, last_step=int(local_step)))
+                              audits=0,
+                              born_step=int(self.total_steps if global_step is None
+                                             else global_step),
+                              last_step=int(self.total_steps if global_step is None
+                                            else global_step)))
         self.codes = new_codes
         self.P = new_P
+        self._sync_code_variances()
         if record is not None:
             record["posterior_after"] = [float(c["mean"]) for c in self.codes]
             self.evictions += 1
         return record, self.P
 
     def _eviction_index(self):
+        if not self.codes:
+            return None
+        eligible = [i for i, code in enumerate(self.codes)
+                    if self.total_steps - int(code.get("born_step", code["last_step"]))
+                    >= CODE_MIN_LIFETIME]
+        if not eligible:
+            return None
         features = np.asarray([c["feature"] for c in self.codes])
-        gram = np.clip(features @ features.T, -1.0, 1.0)
+        norms = np.linalg.norm(features, axis=1)
+        denominator = np.outer(norms, norms)
+        gram = np.divide(features @ features.T, denominator,
+                         out=np.zeros_like(denominator), where=denominator > 0)
+        gram = np.abs(np.clip(gram, -1.0, 1.0))
         np.fill_diagonal(gram, -1.0)
         redundancy = gram.max(axis=1)
         reliability = 1.0 / (1.0 + np.sqrt(np.clip(
@@ -223,7 +321,9 @@ class ClientState:
                   - EVICT_UNCERTAINTY * np.sqrt(np.clip(
                       [c["var"] for c in self.codes], 0, None)) / np.sqrt(PRIOR_VAR_H)
                   - EVICT_RECENCY * np.asarray([c["last_step"] for c in self.codes]) / 10.0)
-        index = int(np.argmin(scores))
+        masked_scores = np.full(len(scores), np.inf, dtype=np.float64)
+        masked_scores[eligible] = scores[eligible]
+        index = int(np.argmin(masked_scores))
         self.codes[index]["evict_reason"] = (
             f"lowest_composite(reliability={reliability[index]:.4f},"
             f"redundancy={redundancy[index]:.4f},age={self.codes[index]['age']})")
@@ -236,19 +336,50 @@ class ClientState:
             return False, "too_few_codes"
         if self.total_steps < AUDIT_BOOTSTRAP_STEPS and self.total_steps % AUDIT_BOOTSTRAP_EVERY == 0:
             return True, "bootstrap"
-        if self.total_steps % AUDIT_PERIOD != 0:
-            return False, "period"
-        trace = float(np.trace(self.P)) / max(k, 1)
-        if trace > AUDIT_TRACE_RATIO * PRIOR_VAR_H:
-            return True, "posterior_trace"
-        rank = effective_rank(list(self.measurement_rows))
-        if rank and rank < k - AUDIT_RANK_GAP:
-            return True, "measurement_rank"
-        if self.recent_errors:
-            mean_error = float(np.mean(np.abs(list(self.recent_errors))))
-            if mean_error > AUDIT_ERROR_RATIO * max(1.0, self.error_scale):
-                return True, "prediction_error"
+        if (self.total_steps > 0
+                and self.total_steps % AUDIT_FIXED_PERIOD == 0):
+            return True, "fixed_period"
+        # Anomaly triggers are consulted on the audit grid only. Evaluating them
+        # on every step let a single always-true condition (typically the
+        # prediction-error ratio while the ridge scale was still warming up)
+        # turn ~90% of the steps into audits, which starves the codebook: audit
+        # steps carry beta=0 and therefore insert no new direction.
+        if self.total_steps % AUDIT_PERIOD == 0:
+            trace = float(np.trace(self.P)) / max(k, 1)
+            if trace > AUDIT_TRACE_RATIO * PRIOR_VAR_H:
+                return True, "posterior_trace"
+            rank = self.measurement_rank()
+            if rank and rank < k - AUDIT_RANK_GAP:
+                return True, "measurement_rank"
+            if self.recent_errors:
+                mean_error = float(np.mean(np.abs(list(self.recent_errors))))
+                if mean_error > AUDIT_ERROR_RATIO * max(1.0, self.error_scale):
+                    return True, "prediction_error"
         return False, "none"
+
+    def _sync_code_variances(self):
+        if len(self.codes) != self.P.shape[0]:
+            raise ValueError("codebook and covariance dimensions disagree")
+        for i, code in enumerate(self.codes):
+            code["var"] = float(max(self.P[i, i], KALMAN_JITTER))
+
+    def measurement_rank(self):
+        """Rank historical observations after mapping them by direction seed."""
+        if not self.codes or not self.measurement_rows or not self.measurement_seed_rows:
+            return 0
+        positions = {int(code["seed"]): i for i, code in enumerate(self.codes)}
+        mapped = []
+        for row, seed_row in zip(self.measurement_rows, self.measurement_seed_rows):
+            projected = np.zeros(len(self.codes), dtype=np.float64)
+            matched = False
+            for coefficient, seed in zip(row, seed_row):
+                position = positions.get(int(seed))
+                if position is not None:
+                    projected[position] += float(coefficient)
+                    matched = True
+            if matched:
+                mapped.append(projected)
+        return effective_rank(mapped)
 
     def history_features(self):
         if not self.codes:
@@ -266,6 +397,8 @@ class ClientState:
             ages=np.asarray([c["age"] for c in self.codes], dtype=np.float64),
             audits=np.asarray([c["audits"] for c in self.codes], dtype=np.float64),
             last_steps=np.asarray([c["last_step"] for c in self.codes], dtype=np.float64),
+            born_steps=np.asarray([c.get("born_step", c["last_step"])
+                                   for c in self.codes], dtype=np.float64),
             P=self.P.copy(), rls_A=self.rls_A.copy(), rls_b=self.rls_b.copy(),
             rls_samples=np.asarray(self.rls_samples, dtype=np.int64),
             rls_sigma2=np.asarray(self.rls_sigma2, dtype=np.float64),
@@ -273,6 +406,8 @@ class ClientState:
             recent_errors=np.asarray(self.recent_errors, dtype=np.float64),
             measurement_rows=np.asarray(self.measurement_rows, dtype=np.float64).reshape(-1, K + 1)
             if self.measurement_rows else np.zeros((0, K + 1), dtype=np.float64),
+            measurement_seed_rows=np.asarray(self.measurement_seed_rows, dtype=np.int64).reshape(-1, K + 1)
+            if self.measurement_seed_rows else np.full((0, K + 1), -1, dtype=np.int64),
             last_round=np.asarray(self.last_round, dtype=np.int64),
             total_steps=np.asarray(self.total_steps, dtype=np.int64),
             evictions=np.asarray(self.evictions, dtype=np.int64),
@@ -280,6 +415,13 @@ class ClientState:
             cache_values=self.cache_values.copy(),
             cache_valid=np.asarray(int(self.cache_valid), dtype=np.int64),
             cache_last_round=np.asarray(self.cache_last_round, dtype=np.int64),
+            predictor_gate=np.asarray(self.predictor_gate, dtype=np.float64),
+            predictor_good_streak=np.asarray(self.predictor_good_streak, dtype=np.int64),
+            predictor_bad_streak=np.asarray(self.predictor_bad_streak, dtype=np.int64),
+            predictor_squared_errors=np.asarray(self.predictor_squared_errors,
+                                                dtype=np.float64),
+            predictor_zero_errors=np.asarray(self.predictor_zero_errors,
+                                             dtype=np.float64),
         )
 
     @classmethod
@@ -290,11 +432,13 @@ class ClientState:
         means, variances = data["means"], data["variances"]
         ages, audits = data["ages"], data["audits"]
         last_steps = data["last_steps"]
+        born_steps = data.get("born_steps", last_steps)
         for i in range(len(seeds)):
             state.codes.append(dict(
                 seed=int(seeds[i]), feature=np.asarray(features[i], dtype=np.float64),
                 mean=float(means[i]), var=float(variances[i]), age=float(ages[i]),
-                audits=int(audits[i]), last_step=int(last_steps[i])))
+                audits=int(audits[i]), born_step=int(born_steps[i]),
+                last_step=int(last_steps[i])))
         state.P = np.asarray(data["P"], dtype=np.float64).reshape(len(seeds), len(seeds)) if len(seeds) else np.zeros((0, 0))
         state.rls_A = np.asarray(data["rls_A"], dtype=np.float64)
         state.rls_b = np.asarray(data["rls_b"], dtype=np.float64)
@@ -303,11 +447,34 @@ class ClientState:
         state.error_scale = float(data["error_scale"])
         state.recent_errors = deque(np.asarray(data["recent_errors"], dtype=np.float64).tolist(), maxlen=32)
         rows = np.asarray(data["measurement_rows"], dtype=np.float64).reshape(-1, K + 1)
-        state.measurement_rows = deque([row for row in rows], maxlen=32)
+        if "measurement_seed_rows" in data:
+            seed_rows = np.asarray(data["measurement_seed_rows"], dtype=np.int64).reshape(-1, K + 1)
+            count = min(len(rows), len(seed_rows))
+            if count:
+                state.measurement_rows = deque([row for row in rows[-count:]], maxlen=32)
+                state.measurement_seed_rows = deque([row for row in seed_rows[-count:]], maxlen=32)
+            else:
+                state.measurement_rows = deque(maxlen=32)
+                state.measurement_seed_rows = deque(maxlen=32)
+        else:
+            # Old checkpoints cannot identify which historical columns survived
+            # codebook eviction, so they are excluded from rank-based audits.
+            state.measurement_rows = deque(maxlen=32)
+            state.measurement_seed_rows = deque(maxlen=32)
         state.last_round = int(data["last_round"])
         state.total_steps = int(data["total_steps"])
         state.evictions = int(data["evictions"])
         state.audits = int(data["audits_total"])
+        state.predictor_gate = float(data.get("predictor_gate", np.asarray(1.0)))
+        state.predictor_good_streak = int(data.get("predictor_good_streak", np.asarray(0)))
+        state.predictor_bad_streak = int(data.get("predictor_bad_streak", np.asarray(0)))
+        state.predictor_squared_errors = deque(
+            np.asarray(data.get("predictor_squared_errors", np.zeros(0)),
+                       dtype=np.float64).tolist(), maxlen=PREDICTOR_WINDOW)
+        state.predictor_zero_errors = deque(
+            np.asarray(data.get("predictor_zero_errors", np.zeros(0)),
+                       dtype=np.float64).tolist(), maxlen=PREDICTOR_WINDOW)
+        state._sync_code_variances()
         if "cache_values" in data:
             state.cache_values = np.asarray(data["cache_values"], dtype=np.float64)
             state.cache_valid = bool(int(data["cache_valid"]))

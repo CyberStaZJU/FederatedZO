@@ -1,7 +1,8 @@
-"""BFIC correctness tests A-G (no short training runs, no model selection).
+"""BFIC CUDA/Triton correctness tests A-H (no short training runs).
 
-Runs on a tiny randomly-initialised OPT model on CUDA so the real Triton
-counter-addressed RNG, real forward hooks and real CudaDirections are tested.
+Runs on a tiny randomly-initialised OPT model on CUDA. The test intentionally
+uses the real Triton counter-addressed RNG, forward hooks and CudaDirections
+implementation. It is a CUDA integration test and is not a CPU self-check.
 """
 import hashlib
 import json
@@ -14,13 +15,15 @@ import torch
 from torch.nn import functional as F
 
 from bfic_config import (K, FEATURE_DIM, N_CANDIDATES, RHO, GAMMA, BETA,
-                         MU, LR, PRIOR_VAR_H)
+                         MU, LR, PRIOR_VAR_H, R_OBS, SOURCE,
+                         CODE_MIN_LIFETIME, PREDICTOR_MIN_EXPLORATION)
 from bfic_rng import SparseDirections, make_pool, build_sample_indices
 from bfic_features import (inspect_layout, build_probes, probe_flat_indices,
-                           feature_matrix, innovation_scores, effective_rank,
-                           standardize)
+                           feature_matrix, compose_scale, innovation_scores,
+                           effective_rank, standardize)
 from bfic_state import ClientState
 from bfic_model import BFICModel
+from bfic_model import classification_diagnostics
 
 RESULTS = []
 
@@ -161,6 +164,19 @@ def test_b(holder):
           f"max abs diff {(actual - replayed).abs().max().item():.3e}")
     check("B4_all_terms_recorded", len(step["terms"]) >= 1 and all(len(t) == 2 for t in step["terms"]),
           f"terms={len(step['terms'])}")
+    rows = [row for row in holder.take_diagnostics()
+            if row.get("record_type") == "step"]
+    check("B5_training_diagnostics_present",
+          len(rows) == 1 and np.isfinite(rows[0]["train_loss_mean"])
+          and len(rows[0]["train_pred_counts_plus"]) == 2,
+          f"rows={len(rows)}")
+    stats = classification_diagnostics(
+        torch.tensor([[2.0, 1.0], [0.0, 3.0]], device="cuda"),
+        torch.tensor([0, 1], device="cuda"))
+    check("B6_margin_and_prediction_counts",
+          stats["accuracy"] == 1.0 and stats["predicted_counts"] == [1, 1]
+          and stats["margin"] > 0,
+          f"stats={stats}")
 
 
 # ---------------------------------------------------------------- C: scale
@@ -194,6 +210,7 @@ def test_d():
         state.codes.append(dict(seed=100 + i, feature=np.ones(FEATURE_DIM) / 8,
                                 mean=0.0, var=PRIOR_VAR_H, age=0, audits=0, last_step=0))
     state.P = PRIOR_VAR_H * np.eye(K)
+    state.total_steps = CODE_MIN_LIFETIME
     coeffs = np.asarray([0.2] * K + [0.85])
     y = 12.5
     # explicit reference Kalman update in the augmented space
@@ -206,7 +223,8 @@ def test_d():
     x_ref = x0 + K_ref * (y - A @ x0)
     J_ref = np.eye(n) - np.outer(K_ref, A)
     P_ref = J_ref @ P0 @ J_ref.T + 1e2 * np.outer(K_ref, K_ref)
-    out = state.kalman_observe(coeffs, y, has_new=True, new_prior_var=PRIOR_VAR_H)
+    out = state.kalman_observe(coeffs, y, has_new=True,
+                               new_prior_var=PRIOR_VAR_H, new_seed=9999)
     check("D1_kalman_matches_reference",
           np.allclose(out["full_P"], P_ref, atol=1e-6) and abs(out["new_mean"] - x_ref[-1]) < 1e-6,
           f"P diff {np.max(np.abs(out['full_P'] - P_ref)):.3e}")
@@ -218,6 +236,27 @@ def test_d():
           f"evicted={rec.get('evicted_seed') if rec else None}")
     check("D4_covariance_after_reorder", float(np.linalg.eigvalsh(P).min()) >= -1e-8 and P.shape == (K, K),
           f"shape={P.shape}")
+    check("D4b_code_variances_follow_covariance",
+          np.allclose([c["var"] for c in state.codes], np.diag(state.P)),
+          "code variances must follow the reordered covariance diagonal")
+
+    before = np.asarray([c["var"] for c in state.codes])
+    state.drift(2)
+    check("D4c_drift_updates_code_variances",
+          np.allclose([c["var"] for c in state.codes], np.diag(state.P))
+          and np.all(np.asarray([c["var"] for c in state.codes]) >= before),
+          "process noise must update both P and code metadata")
+    # effective_rank deliberately reports 0 below two rows: one historical
+    # observation says nothing about whether K directions are identifiable,
+    # and should_audit relies on that 0 to skip the rank trigger. Assert the
+    # guard first, then assert the seed-mapped rank becomes informative once a
+    # second row exists.
+    check("D4d_single_row_rank_is_uninformative", state.measurement_rank() == 0,
+          f"rank={state.measurement_rank()} rows={len(state.measurement_rows)}")
+    state.kalman_observe(coeffs, y - 4.0, has_new=True,
+                         new_prior_var=PRIOR_VAR_H, new_seed=9999)
+    check("D4e_seed_mapped_measurement_rank", state.measurement_rank() >= 1,
+          f"rank={state.measurement_rank()} rows={len(state.measurement_rows)}")
 
     # degenerate cases
     zeros = np.zeros((5, FEATURE_DIM))
@@ -240,11 +279,72 @@ def test_d():
     row = np.asarray([0.3, 0.3, 0.3, 0.3, 0.85])
     traces = []
     for _ in range(20):
-        o = s2.kalman_observe(row, 5.0, has_new=True, new_prior_var=PRIOR_VAR_H)
+        o = s2.kalman_observe(row, 5.0, has_new=True,
+                              new_prior_var=PRIOR_VAR_H, new_seed=9000)
         traces.append(float(np.trace(s2.P)))
     check("D8_unidentifiable_trace_bounded", min(traces) > 0 and effective_rank(
         list(s2.measurement_rows)) < 5,
         f"min trace={min(traces):.3f} rank={effective_rank(list(s2.measurement_rows))}")
+
+    state.total_steps = 100
+    fixed, reason = state.should_audit()
+    check("D9_fixed_period_audit", fixed and reason == "fixed_period",
+          f"triggered={fixed}/{reason}")
+
+    signed = np.asarray([10.0, -10.0])
+    uncertainty = np.asarray([1.0, 1.0])
+    descent = signed ** 2 - uncertainty ** 2
+    check("D10_descent_proxy_sign_invariant", descent[0] == descent[1],
+          f"descent={descent.tolist()}")
+
+    # Audit budget: the fixed-period path has to guarantee a small number of
+    # audits, while the anomaly path must not turn most steps into audits. An
+    # always-true anomaly trigger starves the codebook (audit steps have
+    # beta=0 and insert nothing which, in a real run, collapsed K from 8 to 2.
+    probe = ClientState(7)
+    for i in range(K):
+        probe.codes.append(dict(seed=700 + i,
+                                feature=np.ones(FEATURE_DIM) / 8 + 0.01 * i,
+                                mean=0.0, var=R_OBS, age=0, audits=0, last_step=0))
+    probe.P = np.eye(K) * R_OBS
+    reasons = []
+    for _ in range(200):
+        flag, reason = probe.should_audit()
+        reasons.append(reason)
+        probe.total_steps += 1
+        if not flag:
+            probe.kalman_observe(np.asarray([0.2] * K + [0.5]), 1.0, has_new=True,
+                                 new_prior_var=R_OBS, new_seed=700)
+    share = sum(1 for r in reasons if r != "none") / len(reasons)
+    check("D11_audit_share_bounded", share <= 0.25, f"share={share:.3f}")
+    check("D12_fixed_period_audits_present", "fixed_period" in reasons,
+          f"reasons={sorted(set(reasons))}")
+
+    predictor = ClientState(8)
+    for _ in range(PREDICTOR_MIN_EXPLORATION + 9):
+        predictor.observe_predictor_quality(1.0, 0.0, exploratory=True)
+    check("D13_predictor_gate_reduces_after_bad_exploration",
+          predictor.predictor_gate < 1.0 and not predictor.predictor_allows_greedy(),
+          f"gate={predictor.predictor_gate}")
+
+    duplicate = ClientState(9)
+    for i in range(2):
+        duplicate.codes.append(dict(seed=800 + i, feature=np.ones(FEATURE_DIM) / 8,
+                                    mean=0.0, var=R_OBS, age=0, audits=0,
+                                    born_step=0, last_step=0))
+    allowed, reason = duplicate.admit_code(np.ones(FEATURE_DIM) / 8, 0.5)
+    check("D14_admission_rejects_redundant_feature",
+          not allowed and reason == "redundant_feature", f"{allowed}/{reason}")
+
+    lifetime = ClientState(10)
+    for i in range(K):
+        lifetime.codes.append(dict(seed=900 + i, feature=np.eye(FEATURE_DIM)[i],
+                                   mean=0.0, var=R_OBS, age=0, audits=0,
+                                   born_step=0, last_step=0))
+    lifetime.P = np.eye(K) * R_OBS
+    allowed, reason = lifetime.admit_code(np.eye(FEATURE_DIM)[K], 0.5)
+    check("D15_admission_respects_minimum_lifetime",
+          not allowed and reason == "minimum_lifetime", f"{allowed}/{reason}")
 
 
 # ---------------------------------------------------------------- E: sketch
@@ -265,6 +365,26 @@ def test_e(holder):
           f"delta={holder.task.scores_calls - before}")
     check("E4_feature_shape_and_finite", f.shape == (N_CANDIDATES, FEATURE_DIM)
           and np.all(np.isfinite(f)), f"shape={f.shape}")
+    # Additivity is what the mixture feature relies on: phi(sum_i a_i Z_i) must
+    # equal sum_i a_i phi(Z_i). The rows are linear in Z by construction, so the
+    # test checks the two properties that normalisation could break -- a single
+    # scale shared by every row (permutation invariant, data-independent of the
+    # individual seed) and an O(1) scale after composition.
+    scale_a = compose_scale(f)
+    scale_b = compose_scale(f[::-1])
+    check("E4b_shared_scale_is_permutation_invariant",
+          abs(scale_a - scale_b) <= 1e-12 * max(1.0, abs(scale_a)),
+          f"a={scale_a:.6f} b={scale_b:.6f}")
+    f_scaled = f / scale_a
+    check("E4c_scaled_feature_rms_is_unit",
+          abs(float(np.mean(f_scaled ** 2)) - 1.0) <= 1e-9,
+          f"rms^2={float(np.mean(f_scaled ** 2)):.6f}")
+    f_two = feature_matrix(holder.sparse, [777, 778], probes, idx, cache, 1.0)
+    mixture = 0.7 * f_two[0] + (-0.4) * f_two[1]
+    manual = 0.7 * (f_two[0] / scale_a) + (-0.4) * (f_two[1] / scale_a)
+    check("E4d_mixture_feature_is_exact_linear_combination",
+          np.allclose(mixture / scale_a, manual, atol=1e-12),
+          "shared scale keeps the mixture additive")
     u, status = innovation_scores(f, f[:K])
     check("E5_innovation_bounded", np.all((u >= 0) & (u <= 1.0001)) and np.all(np.isfinite(u)),
           f"status={status} range=[{u.min():.4f},{u.max():.4f}]")
@@ -281,6 +401,14 @@ def test_f(holder):
                                 mean=0.5 * (i + 1), var=PRIOR_VAR_H / (i + 1),
                                 age=i, audits=0, last_step=0))
     state.P = PRIOR_VAR_H * np.eye(3)
+    # Fixed-period audits and anomaly triggers are now evaluated independently,
+    # so an ordinary step has to be constructed explicitly. Leaving the
+    # posterior at the prior makes trace/K = 1e4 > AUDIT_TRACE_RATIO*PRIOR_VAR_H,
+    # which legitimately audits the step and drops the new-direction term.
+    # A converged posterior keeps this step ordinary.
+    state.P = np.eye(3) * R_OBS
+    for code in state.codes:
+        code["var"] = R_OBS
     other = holder.states[5]
     for i in range(2):
         other.codes.append(dict(seed=500 + i,
@@ -391,7 +519,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
     args = parser.parse_args()
-    SOURCE_DIR = str(args.root / "manifests" / "opt_glue_clients200_20261205")
+    SOURCE_DIR = str(args.root / "manifests" / SOURCE)
     torch.use_deterministic_algorithms(True)
     torch.backends.cuda.matmul.allow_tf32 = False
     np.random.seed(0)

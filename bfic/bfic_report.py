@@ -1,4 +1,4 @@
-"""Aggregate the 24 formal BFIC-GLUE runs into the deliverable CSV/JSON tables."""
+"""Aggregate the 30 formal BFIC-GLUE runs into the deliverable CSV/JSON tables."""
 import csv
 import json
 import math
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from bfic_config import TAG, TASKS, ARMS, SEEDS, ROUNDS, EVAL_ROUNDS, PARAMETERS
+from bfic_config import TAG, SOURCE, TASKS, ARMS, SEEDS, ROUNDS, EVAL_ROUNDS, PARAMETERS
 
 
 def read_records(db_path):
@@ -59,6 +59,11 @@ def main():
                 cfg = manifest["config"]
                 initial = records["initial"]
                 final_validation = final.get("final_validation") or {}
+                validation_by_round = {0: initial}
+                for number in range(1, ROUNDS + 1):
+                    record = records.get(f"r/{number:04d}")
+                    if record is not None and "validation" in record:
+                        validation_by_round[number] = record["validation"]
                 per_task[task]["eval_batch_size"] = cfg["eval_batch_size"]
                 per_task[task]["validation_total"] = initial["total"]
                 # A resumed group's final.json counter only covers the last
@@ -84,7 +89,9 @@ def main():
                         wall_seconds=record.get("wall_seconds"),
                         peak_gib=record.get("peak_gib"),
                         cpu_peak_mib=record.get("cpu_peak_mib"),
-                        anchor_digest=str(record.get("anchor_digest", ""))[:16],
+                        anchor_sampled_digest=str(
+                            record.get("anchor_sampled_digest",
+                                       record.get("anchor_digest", "")))[:16],
                         state_sha256=str(record.get("state_sha256", ""))[:16],
                     ))
                     if "validation" in record:
@@ -133,6 +140,12 @@ def main():
                             row.setdefault("task", task)
                             row.setdefault("arm", arm)
                             row.setdefault("seed", seed)
+                            validation = validation_by_round.get(row.get("round"))
+                            if validation is not None:
+                                row.setdefault("validation_correct", validation["correct"])
+                                row.setdefault("validation_total", validation["total"])
+                                row.setdefault("validation_accuracy", validation["accuracy"])
+                                row.setdefault("validation_loss", validation["loss"])
                             diag_rows.append(row)
                             diagnostics_columns.update(row.keys())
 
@@ -141,16 +154,12 @@ def main():
         for seed in SEEDS:
             fed = by_key[(task, "fedmezo", seed)]
             full = by_key[(task, "bfic_full", seed)]
-            rand = by_key[(task, "bfic_random", seed)]
-            for arm, other in (("bfic_full", full), ("bfic_random", rand)):
-                paired.append(dict(
-                    task=task, seed=seed, comparison=f"{arm} - fedmezo",
-                    accuracy_diff=other["accuracy"] - fed["accuracy"],
-                    correct_diff=other["correct"] - fed["correct"],
-                    loss_diff=other["validation_loss"] - fed["validation_loss"],
-                    bfic_full_minus_random=(full["accuracy"] - rand["accuracy"])
-                    if arm == "bfic_full" else None,
-                ))
+            paired.append(dict(
+                task=task, seed=seed, comparison="bfic_full - fedmezo",
+                accuracy_diff=full["accuracy"] - fed["accuracy"],
+                correct_diff=full["correct"] - fed["correct"],
+                loss_diff=full["validation_loss"] - fed["validation_loss"],
+            ))
 
     write_csv(report / "final.csv", final_rows, columns=FINAL_COLUMNS)
     write_csv(report / "curves.csv", curve_rows)
@@ -186,7 +195,7 @@ def main():
               for p in sorted(here.glob("*.py"))},
         entry_files={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                      for p in sorted(here.glob("*.sh"))},
-        source_manifest="opt_glue_clients200_20261205/SHA256SUMS",
+        source_manifest=f"{SOURCE}/SHA256SUMS",
         python=platform.python_version(), platform=platform.platform(),
         per_run_manifests={f"{task}/{arm}/seed{seed}":
                            read_records(base / task / f"seed-{seed}" / arm /

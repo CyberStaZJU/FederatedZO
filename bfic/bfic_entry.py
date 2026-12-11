@@ -1,6 +1,6 @@
 """BFIC-GLUE-500b4 formal entry point.
 
-45 runs: fedmezo / bfic_full / bfic_random x seed 0,1,2 x five GLUE tasks
+30 runs: fedmezo / bfic_full x seed 0,1,2 x five GLUE tasks
 (SST-2, SST-5, MNLI matched, RTE, QNLI). Each is exactly 500 rounds,
 5-of-20 clients, 10 local steps, batch 4, 2 forwards per step
 => 50,000 training batch forwards per group. Protocol scalars are the

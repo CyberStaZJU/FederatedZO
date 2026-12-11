@@ -7,12 +7,16 @@ result: all outputs go to a temporary directory and stdout.
 """
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import time
 from pathlib import Path
 
 import numpy as np
+
+os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+
 import torch
 
 from bfic_config import (SOURCE, PARAMETERS, TASKS, ROUNDS, build_config)
@@ -82,7 +86,8 @@ def main():
         peak = torch.cuda.max_memory_allocated() / 2**30
         model.close()
     assert record["train_forwards"] == 100
-    assert isinstance(record["anchor_digest"], str) and len(record["anchor_digest"]) == 64
+    digest = record.get("anchor_sampled_digest", record.get("anchor_digest"))
+    assert isinstance(digest, str) and len(digest) == 64
     print(json.dumps(dict(check="preflight", task=task_name, passed=True,
                           initial_correct=initial["correct"],
                           initial_loss=initial["loss"],

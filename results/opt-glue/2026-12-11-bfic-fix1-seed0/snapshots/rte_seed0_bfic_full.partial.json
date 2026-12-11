@@ -1,0 +1,28 @@
+{
+  "arm": "bfic_full",
+  "complete": false,
+  "eval_forwards": 315,
+  "last_validation": {
+    "accuracy": 0.5631768953068592,
+    "correct": 156,
+    "loss": 0.6881984214850418,
+    "total": 277
+  },
+  "last_validation_round": 200,
+  "rounds_reached": 209,
+  "runtime": {
+    "cuda": "12.8",
+    "gpu": "NVIDIA GeForce RTX 5090 D",
+    "networkx": "3.7",
+    "numpy": "2.3.4",
+    "runtime_key": "5d9edfdb68f06e92d769c668115450ecc4b42275d153642e0a196beb0ed50ef6",
+    "torch": "2.9.1+cu128",
+    "triton": "3.5.1"
+  },
+  "seed": 0,
+  "status": "partial",
+  "stop_reason": "Stopped by user request after publishing current snapshot.",
+  "stopped_at": "2026-12-11T23:57:21+08:00",
+  "task": "rte",
+  "train_forwards": 20900
+}

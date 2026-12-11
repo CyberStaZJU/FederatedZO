@@ -1,69 +1,110 @@
-# BFIC：块级功能创新密码本
+# BFIC repair notes
 
-BFIC（Blockwise Functional-Innovation Codebook）是联邦零阶微调的一个客户端侧方向选择方案：每个客户端维护一个 K=8 的方向密码本，每本地步从 100 个候选方向里挑一个，用它做一次双侧探测。候选打分不调用模型——打分用的是一组逐块功能响应特征，而这些特征只由上一本地步已有的两次扰动前向缓存算出。代码在 [`bfic/`](../bfic/README.md)，五任务结果与失效诊断在 [2026-12-10 结果页](../results/opt-glue/2026-12-10-bfic-500b4/README.md)。
+BFIC is the project's main algorithm for federated full-parameter zeroth-order fine-tuning. Each client maintains a small codebook of directions and selects a direction without adding model forwards. The formal run uses five local steps per client and exactly two forwards per step.
 
-## 与前向预算的关系
+## Functional feature
 
-零阶方法在联邦场景下的主要成本是前向次数。FedKSeed 与单侧 A 每本地步用 2 次前向换一个方向，方向本身是随机的。想在不增加前向的前提下选择更好的方向，唯一的空间是**已经花掉的前向里能额外读出什么**。
+For a linear block `l`, a probe direction is compressed into
 
-BFIC 的做法是把每个线性块的探测响应压成一个 64 维功能特征：
+\[
+\phi_l(z) = \frac{1}{\sqrt{|I|}} \sum_{i \in I} z_{l,oi} x_{l,i}.
+\]
 
-$$\phi_l(\text{seed}) = \frac{1}{\sqrt{|I|}} \sum_{i \in I} Z_l(\text{seed})[o, i] \, x_l[i]$$
+The probe values are generated at global flat-parameter indices with the same counter-addressed RNG as the full direction. The feature map is linear in the direction. Mixed-direction features therefore satisfy
 
-其中 `x_l` 是上一本地步两个扰动前向压缩后的中心激活，`Z_l` 按全局展平索引稀疏重建。关键是 `Z_l` 与完整探测共用同一个计数器寻址的 `tl.randn(seed, global_flat_index)`，所以草图方向与完整方向在同一索引上按位相同，不需要第二个随机流，也不需要为 100 个候选物化 100 份全长方向张量（每份 1.3B 个参数）。
+\[
+\phi\left(\sum_i a_i Z_i\right) = \sum_i a_i \phi(Z_i).
+\]
 
-因此每本地步的前向数恒为 2，与 FedMeZO 完全一致；候选打分的前向数为 0。
+The `fix1` package uses one scalar scale shared by all candidates and history rows. Per-candidate L2 normalization would break this identity.
 
-## 三个组成部分
+## Selection objective
 
-**密码本与候选。** 候选方向来自三个来源：密码本中已有的 8 个方向、以及 100 个候选池中的新方向。新方向的创新度按 Gram 正则与残差分解计算，避免与已有方向共线。
+The actual two-sided ZO update has the form
 
-**Ridgeless 预测器。** 在 64 维功能空间里维护一个带遗忘的岭回归，用历史 (特征, 归一化斜率) 对拟合"这个方向大概能降多少"。遗忘因子 0.995 意味着有效记忆约 200 步，这条设计在后来的诊断里变得重要——见下文。
+\[
+\Delta\theta = -\eta s(q)q.
+\]
 
-**增广 Bayesian 状态。** 观测模型
+A first-order loss improvement therefore follows the squared slope, up to the sign-invariant term
 
-$$s_t / c_t \simeq a_1 h_1 + \dots + a_K h_K + \beta\,\varepsilon_{\text{new}}\, r_{\text{new}}$$
+\[
+s(q)^2.
+\]
 
-把"新方向的贡献"显式增广进状态，而不是折进观测噪声。协方差用 Joseph 形式更新以保持对称正定。
+Candidate selection scores the final mixed direction, including the newly sampled epsilon term, rather than the signed derivative of an isolated candidate. The score uses
 
-## 选择规则
+\[
+z(\hat{s}^2 - \kappa \hat{\sigma}^2) + \lambda z(U).
+\]
 
-80% 的本地步走 greedy（取预测最优的候选），20% 走随机兜底，用于维持探索并给审计提供对照。审计步按固定周期触发，触发条件只看客户端自己的状态量（迹比、秩差、误差比），**从不读取验证集**。这两条是预先登记、不调参的。
+## Predictor consistency
 
-## 协议
+The RLS predictor receives the mixed-direction feature and predicts the mixed-direction measurement before the observation enters the state. The logged residual is
 
-与历史 [20c5a500 矩阵](../results/opt-glue/2026-12-08-20c5a500/README.md) 逐项一致，只多了 BFIC 这一臂：
+\[
+e_t = y_t - \hat{y}_t(q_t).
+\]
 
-| 项 | 值 |
+The centered-gradient derivative remains the RLS target. A separate error scale records the residual magnitude used by diagnostics.
+
+## Audits
+
+The original trace threshold was too large relative to the observed covariance, so conditioned audits vanished after bootstrap. The fixed-period audit is now independent of anomaly triggers. Normal training keeps audits every ten local steps.
+
+Measurement ranks are mapped through direction seeds. Dictionary reorder or eviction cannot silently change the meaning of a column.
+
+## State consistency
+
+Process noise increases the covariance between rounds. The same increment is applied to each stored code variance, keeping `P_ii` and `code["var"]` aligned.
+
+Eviction uses absolute direction correlation because `Z` and `-Z` describe the same axis in a two-sided probe.
+
+## Predictor fallback
+
+The model tracks rolling out-of-sample predictor quality. Poor quality reduces history reuse and greedy selection over a hysteresis window. If the gate becomes too low, the step uses one random two-sided direction. This preserves the two-forward budget.
+
+## Sentence-pair scoring
+
+The historical formal source uses `causal_label` for MNLI, RTE and QNLI. Prompts end with a newline and candidate label tokens are encoded without a leading space. Feature hooks use the final non-padding token and preserve score/context position groups.
+
+SST-2 and SST-5 retain the legacy suffix scorer.
+
+## Protocol
+
+| Item | Value |
 | --- | --- |
-| 模型 / 微调方式 | OPT‑1.3B / 全参数，1,315,758,080 参数 |
-| 任务 | SST‑2、SST‑5、MNLI matched、RTE、QNLI |
-| 客户端 | 20 端，每轮均匀无放回抽 5 端，Dirichlet α = 1.0 |
-| 轮数 / 本地步 / batch | 500 / 10 / 4 |
-| 学习率 / FedProx μ / schedule | 1e−6 / 1e−3 / constant |
-| 每步训练前向 / 每组 | 2 / 50,000 |
-| 扰动尺度 / 精度 | 1e−3 / FP32 |
-| 句对任务提示格式 | `causal_label`（提示以换行结尾，标签 token 无前导空格） |
+| Model | OPT-1.3B, FP32 full parameters |
+| Clients | 20 total, 5 sampled each round |
+| Local steps | 10 |
+| Batch size | 4 |
+| Rounds | 500 |
+| Learning rate | `1e-6` |
+| ZO radius | `1e-3` |
+| Forwards | 2 per local step, 100 per round, 50,000 per group |
+| Seeds | 0, 1, 2 |
+| Tasks | SST-2, SST-5, MNLI matched, RTE, QNLI |
 
-句对提示格式这一项容易漏。若用 `legacy_suffix`，RTE 与 QNLI 的数字与历史矩阵不可比——两者差的不只是轮数和 batch。
+## Current evidence
 
-BFIC 自身超参全部固定，无调参：K=8、功能维度 64、候选 100、块内坐标 8、ρ=0.5、γ=0.15、β=0.85、Gram 正则 1e−2、新颖性权重 0.25、greedy 比例 0.80、岭回归 λ=1e−2 / 遗忘 0.995 / 最小样本 8、审计周期 10 步。
+The complete SST-2 seed-0 run reached 720/872 (82.57%) after 500 rounds with 50,000 training forwards and no numerical anomaly. Its last validation loss was 0.403555.
 
-## 复现
+The RTE seed-0 run was stopped by request after 209 rounds. Its latest evaluation was round 200 with 156/277 (56.32%) and loss 0.688198. This is a partial snapshot and does not support a final method comparison.
 
-1. 准备 `<state_root>`，放入 `manifests/opt_glue_pair_label50c200_20261205/`（提供任务加载与方向原语）与五个任务的数据目录。数据 sha256 固定在 `bfic_config.py`，`build_config` 会在启动时校验，不一致直接抛错而不是静默跑错数据。
-2. 把 `bfic/` 放到 `manifests/bfic_glue_500b4_20261210/`。
-3. `python bfic_tests.py <state_root>` 通过 A–H 自检，再做一次 `bfic_multitask_preflight.py <state_root> <task>` 确认真实模型单轮前向数与峰值显存。
-4. `bfic_500b4_run.sh <state_root> <python> <task> <arm> <seed>` 逐组训练。
+The [result page](../results/opt-glue/2026-12-11-bfic-fix1-seed0/README.md) includes curves, per-round records, diagnostic windows, code identity and stop status.
 
-每轮写一条 SQLite 记录，含该轮全部客户端的步记录、batch 索引、方向种子、前向计数与 `anchor_digest`；`replay()` 可以逐轮重建并比对摘要。跨机迁移（torch 2.8 → 2.9）后重放逐位通过，说明这条链与软件栈和机器无关。逐步骤诊断写在 `diagnostics.jsonl`，每行 60 个字段。
+## Reproduction
 
-## 结果与已知失效
+Copy the published source manifest to
 
-五任务上 BFIC-Full 呈现统一形态：中期见顶、后段回落，落差从 SST‑2 的 −1.3 pp 到 SST‑5 的 −15.4 pp。回落深度与每步参数变化范数的膨胀幅度同序（SST‑5 +111% / −15.4 pp，QNLI s0 +4% / −0.6 pp）。
+    <state_root>/manifests/opt_glue_pair_label50c200_20261205/
 
-同期 `posterior_trace` 上升、`posterior_min_eig` 稳定在 50–80、有效秩恒为 9、密码本规模恒为 8，因此不是协方差塌缩，也不是密码本耗尽。`norm_c` 全程 1.012–1.015，排除归一化失效；greedy 占比 68–76%、审计仅出现在前 20 步，排除选择逻辑失灵。
+Copy `bfic/` to
 
-当前的解释是长期单向推进使参数持续远离初始化，而带遗忘的预测器在 300 轮前后失去分辨力（`predicted_sd` 先降到 20–50，再回升并在 300 轮饱和到 100，转折点与各任务见顶位置重合）。这一解释尚未被证伪：缺一个 `GREEDY_FRACTION = 0` 的纯随机选块对照。若对照同样膨胀并回落，则问题在密码本复用本身而非 greedy 选择。
+    <state_root>/manifests/bfic_glue_500b4_fix1_20261211/
 
-细节与逐窗口数据见[结果页](../results/opt-glue/2026-12-10-bfic-500b4/README.md)的失效诊断一节。
+Run the integration tests and one real preflight before the formal queue. Both commands call the exact source scorer and CUDA direction implementation.
+
+## Validation
+
+The CUDA/Triton suite passes 59/59 checks. The repair covers mixed-direction scoring, additive features, paired predictor residuals, fixed-period audit, state variance synchronization, absolute-correlation eviction and predictor fallback.

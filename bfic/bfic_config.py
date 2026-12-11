@@ -1,9 +1,10 @@
 """BFIC-GLUE-500b4 pre-registered protocol constants.
 
 Historical 20c5a500 protocol verbatim: 500 rounds, 20-client/5-active, batch 4,
-lr 1e-6, mu 1e-3, seed 0/1/2, 50,000 training forwards per group, constant
-schedule. Extends that matrix from FedMeZO/FedKSeed/DeComFL to the two BFIC
-arms and adds SST-2 so all five GLUE datasets are covered. Learning rate and
+lr 1e-6, ZO two-sided perturbation radius mu 1e-3, seed 0/1/2,
+50,000 training forwards per group, constant
+schedule. Extends that matrix from FedMeZO/FedKSeed/DeComFL to BFIC-Full
+and adds SST-2 so all five GLUE datasets are covered. Learning rate and
 every training scalar are unchanged from the published 20c5a500 matrix; only
 the arms and the dataset set differ. Evaluation batch size is taken per task
 from the source config (64 for SST-2/SST-5, 8 for sentence pairs), which also
@@ -11,9 +12,9 @@ matches the historical matrix.
 """
 from pathlib import Path
 
-TAG = "bfic_glue_500b4_20261210"
+TAG = "bfic_glue_500b4_fix1_20261211"
 SOURCE = "opt_glue_pair_label50c200_20261205"
-ARMS = ("fedmezo", "bfic_full", "bfic_random")
+ARMS = ("fedmezo", "bfic_full")
 TASKS = ("sst2", "sst5", "mnli", "rte", "qnli")
 
 # Causal-label pair scoring is the 20c5a500 norm for the three sentence-pair
@@ -52,6 +53,7 @@ LOCAL_STEPS = 10
 BATCH_SIZE = 4
 ALPHA = 1.0
 LR = 1e-6
+# Two-sided ZO perturbation radius. This is not a FedProx coefficient.
 MU = 1e-3
 ROUNDS = 500
 SEEDS = (0, 1, 2)
@@ -104,6 +106,7 @@ KALMAN_JITTER = 1e-9
 AUDIT_BOOTSTRAP_STEPS = 20
 AUDIT_BOOTSTRAP_EVERY = 5
 AUDIT_PERIOD = 10
+AUDIT_FIXED_PERIOD = 10
 AUDIT_TRACE_RATIO = 0.60
 AUDIT_RANK_GAP = 2
 AUDIT_ERROR_RATIO = 1.5
@@ -113,6 +116,17 @@ AUDIT_MIN_CODES = 2
 CACHE_STALE_ROUNDS = 1
 CACHE_STALE_CONFIDENCE = 0.5
 CACHE_FRESH_CONFIDENCE = 1.0
+
+# history admission and predictor fallback
+CODE_MIN_LIFETIME = 20
+CODE_ADMISSION_MIN_INNOVATION = 0.05
+CODE_ADMISSION_MAX_ABS_CORRELATION = 0.98
+PREDICTOR_WINDOW = 16
+PREDICTOR_MIN_EXPLORATION = 8
+PREDICTOR_BAD_STREAK = 3
+PREDICTOR_GOOD_STREAK = 3
+PREDICTOR_GATE_STEP = 0.25
+PREDICTOR_GREEDY_MIN_GATE = 0.50
 
 # eviction
 EVICT_REDUNDANCY = 0.50
@@ -143,7 +157,7 @@ EVAL_ROUNDS = (0, 1, 25, 50, 75, 100, 125, 150, 175, 200,
 
 
 def build_config(source_dir, seed, arm, task):
-    """Assemble the resolved configuration for one of the four GLUE tasks."""
+    """Assemble the resolved configuration for one of the five GLUE tasks."""
     import json
     if task not in TASKS:
         raise RuntimeError(f"unsupported task: {task}")
@@ -179,17 +193,27 @@ def build_config(source_dir, seed, arm, task):
         w_clip=W_CLIP, age_tau=AGE_TAU,
         audit_bootstrap_steps=AUDIT_BOOTSTRAP_STEPS,
         audit_bootstrap_every=AUDIT_BOOTSTRAP_EVERY, audit_period=AUDIT_PERIOD,
+        audit_fixed_period=AUDIT_FIXED_PERIOD,
         audit_trace_ratio=AUDIT_TRACE_RATIO, audit_rank_gap=AUDIT_RANK_GAP,
         audit_error_ratio=AUDIT_ERROR_RATIO, audit_min_codes=AUDIT_MIN_CODES,
         cache_stale_rounds=CACHE_STALE_ROUNDS,
         cache_stale_confidence=CACHE_STALE_CONFIDENCE,
         cache_fresh_confidence=CACHE_FRESH_CONFIDENCE,
+        code_min_lifetime=CODE_MIN_LIFETIME,
+        code_admission_min_innovation=CODE_ADMISSION_MIN_INNOVATION,
+        code_admission_max_abs_correlation=CODE_ADMISSION_MAX_ABS_CORRELATION,
+        predictor_window=PREDICTOR_WINDOW,
+        predictor_min_exploration=PREDICTOR_MIN_EXPLORATION,
+        predictor_bad_streak=PREDICTOR_BAD_STREAK,
+        predictor_good_streak=PREDICTOR_GOOD_STREAK,
+        predictor_gate_step=PREDICTOR_GATE_STEP,
+        predictor_greedy_min_gate=PREDICTOR_GREEDY_MIN_GATE,
         candidate_pool="base_seed_plus_99_deterministic_distinct_seeds",
-        greedy_rule="zscore(d_hat-kappa*sd)+lambda_novelty*zscore(U)",
-        random_rule="uniform over all 100 candidates, independent of score",
+        greedy_rule="zscore(d_hat_mixed^2-kappa*sd_mixed^2)+lambda_novelty*zscore(U)",
         norm_rule="c_t=1/sqrt(mean(q_raw[sample]^2)+eps), stratified per block",
         kalman_rule="augmented [h_1..h_K,r_new], Joseph-form covariance",
-        audit_rule="bootstrap every 5 steps for first 20, else trace/rank/error trigger",
+        audit_rule="bootstrap, fixed-period audits every 10 steps, plus independent anomaly triggers",
+        history_rule="novelty admission with a 20-step minimum lifetime and predictor fallback gate",
     )
     protocol = tuple(cfg[key] for key in PROTOCOL_KEYS)
     if protocol != PROTOCOL_VALUES:

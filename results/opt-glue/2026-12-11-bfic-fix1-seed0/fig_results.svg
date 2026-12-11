@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="760" viewBox="0 0 960 760">
+<rect width="100%" height="100%" fill="white"/>
+<style>text{font-family:Arial,Helvetica,sans-serif;fill:#202124}.axis{stroke:#444;stroke-width:1}.grid{stroke:#ddd;stroke-width:1}.title{font-size:21px;font-weight:bold}.label{font-size:15px}.tick{font-size:12px}</style>
+<text x="480" y="30" text-anchor="middle" class="title">BFIC-Full seed 0, repair run</text>
+<text x="90" y="45" class="label">Validation accuracy (%)</text>
+<line x1="90" y1="350.00" x2="920" y2="350.00" class="grid"/>
+<text x="80" y="354.00" text-anchor="end" class="tick">0%</text>
+<line x1="90" y1="291.00" x2="920" y2="291.00" class="grid"/>
+<text x="80" y="295.00" text-anchor="end" class="tick">2000%</text>
+<line x1="90" y1="232.00" x2="920" y2="232.00" class="grid"/>
+<text x="80" y="236.00" text-anchor="end" class="tick">4000%</text>
+<line x1="90" y1="173.00" x2="920" y2="173.00" class="grid"/>
+<text x="80" y="177.00" text-anchor="end" class="tick">6000%</text>
+<line x1="90" y1="114.00" x2="920" y2="114.00" class="grid"/>
+<text x="80" y="118.00" text-anchor="end" class="tick">8000%</text>
+<line x1="90" y1="55.00" x2="920" y2="55.00" class="grid"/>
+<text x="80" y="59.00" text-anchor="end" class="tick">10000%</text>
+<line x1="90.00" y1="55" x2="90.00" y2="350" class="grid"/>
+<text x="90.00" y="370" text-anchor="middle" class="tick">0</text>
+<line x1="173.00" y1="55" x2="173.00" y2="350" class="grid"/>
+<text x="173.00" y="370" text-anchor="middle" class="tick">50</text>
+<line x1="256.00" y1="55" x2="256.00" y2="350" class="grid"/>
+<text x="256.00" y="370" text-anchor="middle" class="tick">100</text>
+<line x1="339.00" y1="55" x2="339.00" y2="350" class="grid"/>
+<text x="339.00" y="370" text-anchor="middle" class="tick">150</text>
+<line x1="422.00" y1="55" x2="422.00" y2="350" class="grid"/>
+<text x="422.00" y="370" text-anchor="middle" class="tick">200</text>
+<line x1="505.00" y1="55" x2="505.00" y2="350" class="grid"/>
+<text x="505.00" y="370" text-anchor="middle" class="tick">250</text>
+<line x1="588.00" y1="55" x2="588.00" y2="350" class="grid"/>
+<text x="588.00" y="370" text-anchor="middle" class="tick">300</text>
+<line x1="671.00" y1="55" x2="671.00" y2="350" class="grid"/>
+<text x="671.00" y="370" text-anchor="middle" class="tick">350</text>
+<line x1="754.00" y1="55" x2="754.00" y2="350" class="grid"/>
+<text x="754.00" y="370" text-anchor="middle" class="tick">400</text>
+<line x1="837.00" y1="55" x2="837.00" y2="350" class="grid"/>
+<text x="837.00" y="370" text-anchor="middle" class="tick">450</text>
+<line x1="920.00" y1="55" x2="920.00" y2="350" class="grid"/>
+<text x="920.00" y="370" text-anchor="middle" class="tick">500</text>
+<rect x="90" y="55" width="830" height="295" fill="none" class="axis"/>
+<polyline points="90.00,348.39 91.66,348.37 131.50,347.87 173.00,347.58 214.50,347.51 256.00,347.43 297.50,347.40 339.00,347.38 380.50,347.36 422.00,347.36 463.50,347.38 505.00,347.38 546.50,347.34 588.00,347.37 629.50,347.37 671.00,347.37 712.50,347.36 754.00,347.37 795.50,347.44 837.00,347.44 878.50,347.58 920.00,347.56" fill="none" stroke="#1f77b4" stroke-width="2.4"/>
+<polyline points="90.00,348.42 91.66,348.41 131.50,348.31 173.00,348.24 214.50,348.23 256.00,348.24 297.50,348.37 339.00,348.36 380.50,348.38 422.00,348.34" fill="none" stroke="#d62728" stroke-width="2.4" stroke-dasharray="7 5"/>
+<line x1="670" y1="77" x2="705" y2="77" stroke="#1f77b4" stroke-width="3"/>
+<text x="714" y="82" class="tick">SST-2 (complete)</text>
+<line x1="670" y1="99" x2="705" y2="99" stroke="#d62728" stroke-width="3" stroke-dasharray="7 5"/>
+<text x="714" y="104" class="tick">RTE (partial, 209 rounds)</text>
+<text x="90" y="395" class="label">Validation loss</text>
+<line x1="90" y1="700.00" x2="920" y2="700.00" class="grid"/>
+<text x="80" y="704.00" text-anchor="end" class="tick">0.00</text>
+<line x1="90" y1="641.00" x2="920" y2="641.00" class="grid"/>
+<text x="80" y="645.00" text-anchor="end" class="tick">0.17</text>
+<line x1="90" y1="582.00" x2="920" y2="582.00" class="grid"/>
+<text x="80" y="586.00" text-anchor="end" class="tick">0.34</text>
+<line x1="90" y1="523.00" x2="920" y2="523.00" class="grid"/>
+<text x="80" y="527.00" text-anchor="end" class="tick">0.51</text>
+<line x1="90" y1="464.00" x2="920" y2="464.00" class="grid"/>
+<text x="80" y="468.00" text-anchor="end" class="tick">0.68</text>
+<line x1="90" y1="405.00" x2="920" y2="405.00" class="grid"/>
+<text x="80" y="409.00" text-anchor="end" class="tick">0.85</text>
+<line x1="90.00" y1="405" x2="90.00" y2="700" class="grid"/>
+<text x="90.00" y="720" text-anchor="middle" class="tick">0</text>
+<line x1="173.00" y1="405" x2="173.00" y2="700" class="grid"/>
+<text x="173.00" y="720" text-anchor="middle" class="tick">50</text>
+<line x1="256.00" y1="405" x2="256.00" y2="700" class="grid"/>
+<text x="256.00" y="720" text-anchor="middle" class="tick">100</text>
+<line x1="339.00" y1="405" x2="339.00" y2="700" class="grid"/>
+<text x="339.00" y="720" text-anchor="middle" class="tick">150</text>
+<line x1="422.00" y1="405" x2="422.00" y2="700" class="grid"/>
+<text x="422.00" y="720" text-anchor="middle" class="tick">200</text>
+<line x1="505.00" y1="405" x2="505.00" y2="700" class="grid"/>
+<text x="505.00" y="720" text-anchor="middle" class="tick">250</text>
+<line x1="588.00" y1="405" x2="588.00" y2="700" class="grid"/>
+<text x="588.00" y="720" text-anchor="middle" class="tick">300</text>
+<line x1="671.00" y1="405" x2="671.00" y2="700" class="grid"/>
+<text x="671.00" y="720" text-anchor="middle" class="tick">350</text>
+<line x1="754.00" y1="405" x2="754.00" y2="700" class="grid"/>
+<text x="754.00" y="720" text-anchor="middle" class="tick">400</text>
+<line x1="837.00" y1="405" x2="837.00" y2="700" class="grid"/>
+<text x="837.00" y="720" text-anchor="middle" class="tick">450</text>
+<line x1="920.00" y1="405" x2="920.00" y2="700" class="grid"/>
+<text x="920.00" y="720" text-anchor="middle" class="tick">500</text>
+<rect x="90" y="405" width="830" height="295" fill="none" class="axis"/>
+<polyline points="90.00,332.14 91.66,341.58 131.50,519.63 173.00,570.95 214.50,582.59 256.00,595.92 297.50,604.98 339.00,611.31 380.50,610.82 422.00,612.44 463.50,612.11 505.00,607.04 546.50,612.57 588.00,606.38 629.50,601.22 671.00,604.82 712.50,604.71 754.00,597.97 795.50,585.90 837.00,582.92 878.50,551.94 920.00,559.94" fill="none" stroke="#1f77b4" stroke-width="2.4"/>
+<polyline points="90.00,453.62 91.66,453.47 131.50,463.22 173.00,466.42 214.50,467.05 256.00,467.31 297.50,467.33 339.00,465.55 380.50,464.67 422.00,461.15" fill="none" stroke="#d62728" stroke-width="2.4" stroke-dasharray="7 5"/>
+<text x="505.0" y="740" text-anchor="middle" class="label">Round</text>
+</svg>

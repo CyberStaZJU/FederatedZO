@@ -51,7 +51,12 @@ def inspect_layout(model, flat):
 
 
 def build_probes(linear_blocks, n=FEATURE_DIM, in_coords=IN_COORDS):
-    """Pick n distinct Linear blocks spread over the 24 layers and 6 roles."""
+    """Pick n Linear probes and assign them to two scoring-aligned groups.
+
+    The feature dimension stays fixed at ``n``.  Alternating probes between
+    the score-token and context groups preserves layer/role coverage while
+    retaining a small amount of position structure in the sketch.
+    """
     if not linear_blocks:
         raise ValueError("no scoreable Linear blocks")
     order = sorted(linear_blocks, key=lambda b: (b["layer"], b["role"]))
@@ -69,7 +74,8 @@ def build_probes(linear_blocks, n=FEATURE_DIM, in_coords=IN_COORDS):
         probes.append(dict(
             index=p, block=block["name"], offset=block["offset"],
             in_features=in_dim, out_features=out_dim,
-            out_row=out_row, in_cols=np.sort(cols.astype(np.int64))))
+            out_row=out_row, in_cols=np.sort(cols.astype(np.int64)),
+            group="score" if p % 2 == 0 else "context"))
     return probes
 
 
@@ -98,6 +104,8 @@ class ActivationCache:
         self.last_active_round = int(last_active_round)
         self.current_round = int(last_active_round)
         self.confidence = 0.0
+        self.feature_masks = None
+        self.last_group_counts = {"score": 0, "context": 0}
         self._handles = []
         modules = dict(model.named_modules())
         for probe in probes:
@@ -115,14 +123,32 @@ class ActivationCache:
                 return
             x = inputs[0].detach()
             flat = x.reshape(-1, x.shape[-1])
-            selected = flat.index_select(1, cols.to(flat.device)).float().mean(0)
-            self.acc[index] += selected.cpu().numpy().astype(np.float64)
-            self.count_per_probe[index] += 1
+            token_shape = x.shape[:-1]
+            mask = None if self.feature_masks is None else self.feature_masks.get(
+                self.probes[index].get("group", "score"))
+            if mask is None:
+                mask = torch.ones(token_shape, dtype=torch.bool, device=x.device)
+            else:
+                mask = mask.to(device=x.device, dtype=torch.bool)
+                if x.ndim == 2 and mask.numel() == x.shape[0]:
+                    mask = mask.reshape(-1)
+                if tuple(mask.shape) != tuple(token_shape):
+                    raise ValueError(
+                        f"feature mask shape {tuple(mask.shape)} does not match "
+                        f"activation shape {tuple(token_shape)} for {self.probes[index]['block']}"
+                    )
+            selected = flat.index_select(1, cols.to(flat.device))
+            selected = selected[mask.reshape(-1)].float()
+            if selected.numel() == 0:
+                return
+            self.acc[index] += selected.sum(0).cpu().numpy().astype(np.float64)
+            self.count_per_probe[index] += int(selected.shape[0])
         return hook
 
-    def begin_forwards(self):
+    def begin_forwards(self, feature_masks=None):
         self.acc.fill(0.0)
         self.count_per_probe = np.zeros(self.n, dtype=np.int64)
+        self.feature_masks = feature_masks
         self.enabled = True
 
     def end_forwards(self, round_number):
@@ -134,9 +160,17 @@ class ActivationCache:
             self.last_active_round = int(round_number)
             self.current_round = int(round_number)
             self.confidence = CACHE_FRESH_CONFIDENCE
+            group_counts = {}
+            for group in ("score", "context"):
+                counts = [self.count_per_probe[i] for i, probe in enumerate(self.probes)
+                          if probe.get("group", "score") == group]
+                group_counts[group] = int(round(float(np.mean(counts)))) if counts else 0
+            self.last_group_counts = group_counts
         else:
             self.valid = False
             self.confidence = 0.0
+            self.last_group_counts = {"score": 0, "context": 0}
+        self.feature_masks = None
 
     def step_confidence(self, round_number):
         gap = int(round_number) - self.last_active_round
@@ -156,18 +190,76 @@ class ActivationCache:
 
 
 def feature_matrix(sparse, pool, probes, flat_indices, cache_values, confidence=1.0):
-    """(n, 64) blockwise functional features, L2-normalised per candidate."""
+    """Return RAW additive functional features.
+
+    The map Z -> phi is linear, so phi(sum_i a_i Z_i) = sum_i a_i phi(Z_i)
+    holds exactly for these rows. Any normalisation therefore has to be a
+    single scalar shared by every candidate and by the stored history rows of
+    the same step; the caller applies it (see compose_features). Dividing each
+    candidate by its own norm would break additivity, and dividing by a
+    data-dependent per-probe scale changes the absolute feature magnitude that
+    the ridge predictor was fitted on, which makes the 66-dimensional
+    regression ill-posed at small sample counts.
+    """
     z = sparse.sparse_values(pool, flat_indices).float()  # (n_cand, n_probes*width)
     n = z.shape[0]
     width = len(probes[0]["in_cols"])
     z = z.reshape(n, len(probes), width).double()
-    x = torch.as_tensor(np.asarray(cache_values, dtype=np.float64) * confidence,
+    # ``confidence`` is retained for call compatibility.  It is applied by
+    # the caller after this shared scale is formed.  Applying it here would
+    # be cancelled by the same scalar normalization and make 0.5 identical
+    # to 1.0.
+    x = torch.as_tensor(np.asarray(cache_values, dtype=np.float64),
                         device=z.device, dtype=torch.float64).reshape(1, len(probes), width)
-    phi = (z * x).sum(-1) / np.sqrt(width)  # (n_cand, 64)
+    phi = (z * x).sum(-1) / np.sqrt(width)  # (n_cand, n_probes)
     phi = torch.nan_to_num(phi, nan=0.0, posinf=0.0, neginf=0.0)
-    norm = phi.norm(dim=1, keepdim=True)
-    phi = phi / torch.clamp(norm, min=np.sqrt(EPS_FEATURE))
     return phi.cpu().numpy()
+
+
+def scoring_feature_masks(enc):
+    """Return masks aligned with the task's score-producing hidden states.
+
+    The formal causal-label scorer reads the last non-padding hidden state.
+    Legacy suffix scoring reads the same position.  The older pair scorer
+    consumes every non-padding predictor position from ``answer_start``.
+    ``context`` keeps the remaining non-padding positions as a second group.
+    """
+    attention = enc["attention_mask"].bool()
+    batch, width = attention.shape
+    positions = torch.arange(width, device=attention.device).view(1, width)
+    if "answer_start" in enc:
+        valid = torch.zeros_like(attention)
+        if width > 1:
+            valid[:, :-1] = attention[:, 1:]
+        score = ((positions + 1) >= enc["answer_start"].view(-1, 1)) & valid
+    else:
+        last = attention.long().sum(1).clamp_min(1) - 1
+        score = torch.zeros_like(attention)
+        score.scatter_(1, last.view(-1, 1), True)
+        valid = attention
+    context = valid & ~score
+    empty = ~context.any(dim=1)
+    if empty.any():
+        context[empty] = score[empty]
+    if score.shape != (batch, width) or context.shape != (batch, width):
+        raise ValueError("invalid scoring feature mask shape")
+    return {"score": score, "context": context}
+
+
+def compose_scale(candidates):
+    """One scalar, shared by all candidates and by the history rows.
+
+    Using the root-mean-square of the raw candidate features keeps the design
+    matrix at O(1) regardless of the activation magnitude, while remaining
+    independent of any individual direction seed. Because the same scalar is
+    applied to the history rows as well, the mixture feature is still the exact
+    linear combination of the individual direction features.
+    """
+    values = np.asarray(candidates, dtype=np.float64)
+    if values.size == 0:
+        return 1.0
+    rms = float(np.sqrt(np.mean(values * values)))
+    return rms if (np.isfinite(rms) and rms > float(np.sqrt(EPS_FEATURE))) else 1.0
 
 
 def innovation_scores(features, history, lambda_gram=LAMBDA_GRAM):
