@@ -1,74 +1,93 @@
-# BFIC repair notes
+# BFIC-THAP v2
 
-BFIC is the project's main algorithm for federated full-parameter zeroth-order fine-tuning. Each client maintains a small codebook of directions and selects a direction without adding model forwards. The formal run uses five local steps per client and exactly two forwards per step.
+BFIC-THAP v2 is the project's main federated full-parameter zeroth-order algorithm. It preserves the BFIC three-part action structure, exploitation of trusted history, active identification of that history, and controlled innovation, while separating the evidence used by each decision.
 
-## Functional feature
+## Training action
 
-For a linear block `l`, a probe direction is compressed into
-
-\[
-\phi_l(z) = \frac{1}{\sqrt{|I|}} \sum_{i \in I} z_{l,oi} x_{l,i}.
-\]
-
-The probe values are generated at global flat-parameter indices with the same counter-addressed RNG as the full direction. The feature map is linear in the direction. Mixed-direction features therefore satisfy
+Each client maintains active codebook directions `U=[u_1,...,u_K]`. A local action is
 
 \[
-\phi\left(\sum_i a_i Z_i\right) = \sum_i a_i \phi(Z_i).
+q_{\mathrm{raw}} = Ua + \beta\epsilon v_{\mathrm{new}},
+\qquad q = c_t q_{\mathrm{raw}},
 \]
 
-The `fix1` package uses one scalar scale shared by all candidates and history rows. Per-candidate L2 normalization would break this identity.
-
-## Selection objective
-
-The actual two-sided ZO update has the form
+where one shared scalar `c_t` normalizes the complete sampled direction. The same batch and `q` are used for the two signed forwards,
 
 \[
-\Delta\theta = -\eta s(q)q.
+y = \frac{L(\theta+\mu q)-L(\theta-\mu q)}{2\mu c_t},
 \]
 
-A first-order loss improvement therefore follows the squared slope, up to the sign-invariant term
+the center weights are restored, and the single update is
 
 \[
-s(q)^2.
+\theta \leftarrow \theta-\eta yq.
 \]
 
-Candidate selection scores the final mixed direction, including the newly sampled epsilon term, rather than the signed derivative of an isolated candidate. The score uses
+The ordinary, audit, exploration and greedy paths all use exactly two complete model forwards. Candidate scoring uses zero additional forwards.
+
+## Three independent evidence gates
+
+`history_trust` estimates whether the current historical coefficients remain reliable. It changes only in history-only audits and controls the historical part `a`.
+
+`identification_need` increases when posterior uncertainty, normalized audit residuals, model drift or seed-mapped design-rank gaps indicate that the current dictionary needs another measurement. A fixed local-step grid keeps audits active, while a separate pre-registered trigger can schedule additional audits.
+
+`innovation_skill` estimates whether the 64-dimensional functional sketch predicts the incremental slope of an unseen direction. It changes only on uniformly random innovation probes, comparing
 
 \[
-z(\hat{s}^2 - \kappa \hat{\sigma}^2) + \lambda z(U).
+(y-\hat y_H)^2-(y-\hat y_{H+I})^2.
 \]
 
-## Predictor consistency
+Greedy candidate search remains disabled until this incremental advantage is positive and stable across held-out random probes. History exploitation and new-direction prediction therefore have separate failure modes and fallback rules.
 
-The RLS predictor receives the mixed-direction feature and predicts the mixed-direction measurement before the observation enters the state. The logged residual is
+## Audit observations
+
+An audit measures the history subspace with `beta=0`. Audit coefficients are selected from trusted-history, uncertain-coordinate, balanced-sign and controlled-perturbation actions. The selection combines information gain, an immediate history utility estimate and a posterior instability cost. The observation enters a seed-mapped Bayesian update.
+
+The audit log records the selected coefficients, information gain, posterior trace before and after the update, normalized innovation squared and the audit criterion. Rank calculations use only seeds in the current active dictionary.
+
+## Innovation residual predictor
+
+For a random innovation probe, the residual label is
 
 \[
-e_t = y_t - \hat{y}_t(q_t).
+r_{\mathrm{target}} =
+\frac{y-a^\top\hat h}{\beta\epsilon}.
 \]
 
-The centered-gradient derivative remains the RLS target. A separate error scale records the residual magnitude used by diagnostics.
+This is an estimated residual target from the mixed observation, not an independently measured new-direction derivative. Its weight includes the paired sample variance, `a^T P a`, the observation floor and numerical uncertainty. Missing pre-measurement features skip the predictor update.
 
-## Audits
+The full prediction is recorded before any state update. History-only and full mixed predictions are both retained for prequential diagnostics.
 
-The original trace threshold was too large relative to the observed covariance, so conditioned audits vanished after bootstrap. The fixed-period audit is now independent of anomaly triggers. Normal training keeps audits every ten local steps.
+## Dictionary lifecycle
 
-Measurement ranks are mapped through direction seeds. Dictionary reorder or eviction cannot silently change the meaning of a column.
+The active capacity is `K=8`. A new direction requires a valid postmeasurement feature, residual evidence, novelty, bounded absolute correlation with active directions and a 20-local-step admission cooldown. Admitted codes have an 80-local-step minimum lifetime.
 
-## State consistency
+`last_used_step` changes only for codes with a non-negligible coefficient. Eviction uses absolute correlation, real utilization, audit count, posterior uncertainty and age. Any insertion, eviction or reorder also permutes or removes rows and columns of the posterior, and `diag(P)` remains synchronized with stored code variance.
 
-Process noise increases the covariance between rounds. The same increment is applied to each stored code variance, keeping `P_ii` and `code["var"]` aligned.
+## Feature timing and scale
 
-Eviction uses absolute direction correlation because `Z` and `-Z` describe the same axis in a two-sided probe.
+The task hook excludes padding and preserves formal score/context position groups. Selection uses only the premeasurement activation cache. After the two forwards, the selected seed may receive a postmeasurement feature for diagnostics and admission.
 
-## Predictor fallback
+Each client establishes one fixed feature scale from its first valid cache. Historical and candidate rows share that scale, so the linear identity
 
-The model tracks rolling out-of-sample predictor quality. Poor quality reduces history reuse and greedy selection over a hysteresis window. If the gate becomes too low, the step uses one random two-sided direction. This preserves the two-forward budget.
+\[
+\phi\left(\sum_i a_iZ_i\right)=\sum_i a_i\phi(Z_i)
+\]
 
-## Sentence-pair scoring
+is preserved.
 
-The historical formal source uses `causal_label` for MNLI, RTE and QNLI. Prompts end with a newline and candidate label tokens are encoded without a leading space. Feature hooks use the final non-padding token and preserve score/context position groups.
+## Observation noise
 
-SST-2 and SST-5 retain the legacy suffix scorer.
+Per-example losses from the same two forwards give
+
+\[
+R_{\mathrm{sample}}=
+\frac{\sum_b(d_b-\bar d)^2}{B(B-1)},
+\qquad
+d_b=\frac{\ell_{+,b}-\ell_{-,b}}{2\mu c_t}.
+\]
+
+`R_effective` combines this finite-sample estimate with the registered floor and the uncertainty from unadmitted new directions. The raw components are logged separately.
 
 ## Protocol
 
@@ -85,26 +104,10 @@ SST-2 and SST-5 retain the legacy suffix scorer.
 | Seeds | 0, 1, 2 |
 | Tasks | SST-2, SST-5, MNLI matched, RTE, QNLI |
 
+MNLI, RTE and QNLI use the historical `causal_label` scorer. SST-2 and SST-5 retain the legacy suffix scorer.
+
 ## Current evidence
 
-The complete SST-2 seed-0 run reached 720/872 (82.57%) after 500 rounds with 50,000 training forwards and no numerical anomaly. Its last validation loss was 0.403555.
+The [SST-2 seed-0 snapshot](../results/opt-glue/2026-12-12-bfic-thap-v2-sst2-seed0/README.md) completed all 500 rounds and 50,000 training forwards. Validation peaked at 90.48% at round 225 and ended at 79.47% at round 500. This single-seed curve supports diagnosis of the late-training retracement. It does not establish a cross-seed method ranking.
 
-The RTE seed-0 run was stopped by request after 209 rounds. Its latest evaluation was round 200 with 156/277 (56.32%) and loss 0.688198. This is a partial snapshot and does not support a final method comparison.
-
-The [result page](../results/opt-glue/2026-12-11-bfic-fix1-seed0/README.md) includes curves, per-round records, diagnostic windows, code identity and stop status.
-
-## Reproduction
-
-Copy the published source manifest to
-
-    <state_root>/manifests/opt_glue_pair_label50c200_20261205/
-
-Copy `bfic/` to
-
-    <state_root>/manifests/bfic_glue_500b4_fix1_20261211/
-
-Run the integration tests and one real preflight before the formal queue. Both commands call the exact source scorer and CUDA direction implementation.
-
-## Validation
-
-The CUDA/Triton suite passes 59/59 checks. The repair covers mixed-direction scoring, additive features, paired predictor residuals, fixed-period audit, state variance synchronization, absolute-correlation eviction and predictor fallback.
+The historical [BFIC-fix1 snapshot](../results/opt-glue/2026-12-11-bfic-fix1-seed0/README.md) remains available for comparison.

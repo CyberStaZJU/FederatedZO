@@ -1,20 +1,21 @@
-"""BFIC-GLUE-500b4 pre-registered protocol constants.
+"""Canonical THAP plus three-baseline GLUE protocol.
 
 Historical 20c5a500 protocol verbatim: 500 rounds, 20-client/5-active, batch 4,
 lr 1e-6, ZO two-sided perturbation radius mu 1e-3, seed 0/1/2,
 50,000 training forwards per group, constant
-schedule. Extends that matrix from FedMeZO/FedKSeed/DeComFL to BFIC-Full
-and adds SST-2 so all five GLUE datasets are covered. Learning rate and
-every training scalar are unchanged from the published 20c5a500 matrix; only
-the arms and the dataset set differ. Evaluation batch size is taken per task
-from the source config (64 for SST-2/SST-5, 8 for sentence pairs), which also
-matches the historical matrix.
+schedule. The formal matrix contains THAP, FedMeZO, FedKSeed, and DeComFL
+on SST-2, SST-5, MNLI matched, RTE, and QNLI. Learning rate and every
+training scalar are unchanged from the source matrix. Evaluation batch size
+is taken per task from the source config.
 """
 from pathlib import Path
 
-TAG = "bfic_glue_500b4_fix1_20261211"
+TAG = "bfic_glue_500b4_thap_v2_main_20261212"
 SOURCE = "opt_glue_pair_label50c200_20261205"
-ARMS = ("fedmezo", "bfic_full")
+# The source config still accepts the preserved baseline runners. The formal
+# queue launches only this canonical BFIC-THAP v2 arm.
+FORMAL_ARMS = ("bfic_thap_full",)
+ARMS = FORMAL_ARMS + ("fedmezo", "fedkseed", "decomfl")
 TASKS = ("sst2", "sst5", "mnli", "rte", "qnli")
 
 # Causal-label pair scoring is the 20c5a500 norm for the three sentence-pair
@@ -71,7 +72,7 @@ AGGREGATION = "mean_fp32_client_deltas"
 PARAMETERS = 1_315_758_080
 UPSTREAM = "7fbab7725ae54c71f64019598da5b9c5d77656d8"
 
-# ---- BFIC first version (fixed, pre-registered, no tuning) ----
+# ---- BFIC-THAP v2 pre-registered algorithm constants ----
 K = 8
 FEATURE_DIM = 64
 N_CANDIDATES = 100
@@ -95,7 +96,7 @@ RIDGE_SIGMA2 = 1.0
 # low-dimensional Bayesian state
 PRIOR_VAR_H = 1e4
 PRIOR_VAR_R = 1e4
-R_OBS = 1e2
+R_OBS = 1.0
 Q_PROCESS_PER_ROUND = 1e2
 MEAN_DECAY_TAU = 20.0
 W_CLIP = 2.0
@@ -118,7 +119,8 @@ CACHE_STALE_CONFIDENCE = 0.5
 CACHE_FRESH_CONFIDENCE = 1.0
 
 # history admission and predictor fallback
-CODE_MIN_LIFETIME = 20
+CODE_MIN_LIFETIME = 80
+CODE_ADMISSION_COOLDOWN = 20
 CODE_ADMISSION_MIN_INNOVATION = 0.05
 CODE_ADMISSION_MAX_ABS_CORRELATION = 0.98
 PREDICTOR_WINDOW = 16
@@ -127,6 +129,16 @@ PREDICTOR_BAD_STREAK = 3
 PREDICTOR_GOOD_STREAK = 3
 PREDICTOR_GATE_STEP = 0.25
 PREDICTOR_GREEDY_MIN_GATE = 0.50
+INNOVATION_ADV_MARGIN = 0.05
+HISTORY_TRUST_BAD_NIS = 9.0
+HISTORY_TRUST_GOOD_NIS = 2.0
+HISTORY_TRUST_DECAY = 0.10
+HISTORY_TRUST_RECOVERY = 0.05
+IDENTIFICATION_NEED_UNCERTAINTY = 0.35
+IDENTIFICATION_NEED_BAD_AUDIT = 0.50
+R_SAMPLE_FLOOR = 1e-4
+R_SAMPLE_CEILING = 100.0
+FEATURE_SCALE_FLOOR = 1e-8
 
 # eviction
 EVICT_REDUNDANCY = 0.50
@@ -161,6 +173,8 @@ def build_config(source_dir, seed, arm, task):
     import json
     if task not in TASKS:
         raise RuntimeError(f"unsupported task: {task}")
+    if arm not in ARMS:
+        raise RuntimeError(f"unsupported arm: {arm}")
     cfg = json.loads((Path(source_dir) / "opt_glue_clients200.json").read_text())
     setups = cfg.pop("tasks")
     setup = setups[task]
@@ -208,12 +222,20 @@ def build_config(source_dir, seed, arm, task):
         predictor_good_streak=PREDICTOR_GOOD_STREAK,
         predictor_gate_step=PREDICTOR_GATE_STEP,
         predictor_greedy_min_gate=PREDICTOR_GREEDY_MIN_GATE,
+        code_admission_cooldown=CODE_ADMISSION_COOLDOWN,
+        innovation_adv_margin=INNOVATION_ADV_MARGIN,
+        history_trust_bad_nis=HISTORY_TRUST_BAD_NIS,
+        history_trust_good_nis=HISTORY_TRUST_GOOD_NIS,
+        r_sample_floor=R_SAMPLE_FLOOR,
+        r_sample_ceiling=R_SAMPLE_CEILING,
         candidate_pool="base_seed_plus_99_deterministic_distinct_seeds",
-        greedy_rule="zscore(d_hat_mixed^2-kappa*sd_mixed^2)+lambda_novelty*zscore(U)",
-        norm_rule="c_t=1/sqrt(mean(q_raw[sample]^2)+eps), stratified per block",
-        kalman_rule="augmented [h_1..h_K,r_new], Joseph-form covariance",
-        audit_rule="bootstrap, fixed-period audits every 10 steps, plus independent anomaly triggers",
-        history_rule="novelty admission with a 20-step minimum lifetime and predictor fallback gate",
+        greedy_rule="random-uniform until held-out random innovation evidence enables robust full-q descent LCB",
+        norm_rule="one shared c_t=1/sqrt(mean(q_raw[sample]^2)+eps) for history and innovation terms",
+        kalman_rule="audit history-only; innovation uses augmented [h_1..h_K,r_new] then marginalises unadmitted r_new",
+        audit_rule="fixed every 10 local steps plus pre-registered identification-need triggers",
+        history_rule="separate history_trust and innovation_skill gates, 80-step minimum lifetime, 20-step admission cooldown",
+        feature_rule="fixed per-client scale established from first valid cache, no per-seed normalization",
+        residual_rule="innovation residual target (y-history_prediction)/(beta*epsilon), only on valid prequential features",
     )
     protocol = tuple(cfg[key] for key in PROTOCOL_KEYS)
     if protocol != PROTOCOL_VALUES:

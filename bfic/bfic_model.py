@@ -21,7 +21,8 @@ from torch.nn import functional as F
 from bfic_config import (K, FEATURE_DIM, N_CANDIDATES, RHO, GAMMA, BETA,
                          LAMBDA_NOVELTY, KAPPA_UNC, GREEDY_FRACTION, MU, LR,
                          POOL_TAG, SIGN_TAG, EPSILON_TAG, GREEDY_TAG, RANDOM_TAG,
-                         EVAL_BATCH_SIZE, PRIOR_VAR_H, PRIOR_VAR_R)
+                         EVAL_BATCH_SIZE, PRIOR_VAR_H, PRIOR_VAR_R, R_OBS,
+                         R_SAMPLE_FLOOR, R_SAMPLE_CEILING)
 from bfic_rng import SparseDirections, make_pool, stream, build_sample_indices
 from bfic_features import (inspect_layout, build_probes, probe_flat_indices,
                            ActivationCache, feature_matrix, compose_scale,
@@ -30,7 +31,7 @@ from bfic_features import (inspect_layout, build_probes, probe_flat_indices,
 from bfic_state import ClientState
 
 
-def classification_diagnostics(logits, labels):
+def classification_diagnostics(logits, labels, loss_vector=None):
     """Summarise a classification forward without adding another forward."""
     if logits.ndim != 2:
         raise ValueError(f"expected [batch, classes] logits, got {tuple(logits.shape)}")
@@ -44,12 +45,15 @@ def classification_diagnostics(logits, labels):
     else:
         margins = true_logits
     counts = torch.bincount(predictions, minlength=logits.shape[1])
+    if loss_vector is None:
+        loss_vector = F.cross_entropy(logits, labels, reduction="none")
     return dict(
-        loss=float(F.cross_entropy(logits, labels).item()),
+        loss=float(loss_vector.mean().item()),
         accuracy=float((predictions == labels).float().mean().item()),
         margin=float(margins.mean().item()),
         abs_margin=float(margins.abs().mean().item()),
         predicted_counts=[int(v) for v in counts.detach().cpu().tolist()],
+        loss_vector=loss_vector.detach().float().cpu().numpy(),
     )
 
 
@@ -122,105 +126,163 @@ class BFICModel:
         t_start = time.perf_counter()
         timing_before = dict(self.timing)
 
-        # --- candidate pool and functional features (0 complete model forwards)
+        # Candidate features are pre-measurement evidence. A missing cache
+        # forces uniform innovation selection and cannot train any predictor.
         pool = make_pool(base_seed, N_CANDIDATES)
         confidence, stale = state.cache_confidence(number)
-        use_scoring = (not stale) and state.cache_valid
+        use_scoring = bool(not stale and state.cache_valid)
         code_seeds = [int(c["seed"]) for c in state.codes]
         all_seeds = pool + code_seeds
         t0 = time.perf_counter()
         if use_scoring:
-            raw = feature_matrix(self.sparse, all_seeds, self.probes,
-                                 self.probe_indices, state.cache_values,
-                                 confidence)
-            scale = compose_scale(raw[:len(pool)])
+            raw = feature_matrix(
+                self.sparse, all_seeds, self.probes, self.probe_indices,
+                state.cache_values, confidence
+            )
+            if not state.feature_scale_set:
+                state.set_feature_scale(compose_scale(raw[:len(pool)]))
+            scale = state.feature_scale
             features = raw / scale
-            # Apply confidence after the shared scale. Applying it before
-            # normalisation would cancel the confidence factor.
-            features *= confidence
+            phi_candidates = features[:len(pool)]
+            phi_codes = features[len(pool):]
         else:
             raw = np.zeros((len(all_seeds), FEATURE_DIM), dtype=np.float64)
-            scale = 1.0
+            scale = state.feature_scale
             features = raw
+            phi_candidates = np.zeros((len(pool), FEATURE_DIM), dtype=np.float64)
+            phi_codes = np.zeros((len(code_seeds), FEATURE_DIM), dtype=np.float64)
         self.timing["sketch"] += time.perf_counter() - t0
-        phi_candidates = features[:len(pool)]
-        phi_codes = (features[len(pool):] if use_scoring
-                     else state.history_features() / scale)
 
-        # --- determine the audit/sign path before scoring the full direction
+        # The action type is decided before observing this step.
         audit, audit_reason = state.should_audit()
         sign_rng = stream(self.seed, number, slot, step_index, SIGN_TAG)
         eps_new = int(sign_rng.integers(0, 2)) * 2 - 1
-        beta_eff = 0.0 if audit else BETA
-        predictor_ready = state.rls_samples >= cfg.get("bfic", {}).get(
-            "ridge_min_samples", 8)
-        history_gate = float(state.predictor_gate if predictor_ready else 1.0)
-        predictor_fallback = bool(
-            not audit and predictor_ready and history_gate <= 0.0)
-        if predictor_fallback:
-            beta_eff = 1.0
-
         eps_rng = stream(self.seed, number, slot, step_index, EPSILON_TAG)
         epsilons = eps_rng.choice(np.asarray([-1.0, 1.0]), size=len(state.codes))
-        w, b, a, posterior_sd = state.history_coefficients(RHO, GAMMA, epsilons)
-        if not audit:
-            a = history_gate * a
-        if predictor_fallback:
-            a = np.zeros_like(a)
+
+        w, b, base_a, posterior_sd = state.history_coefficients(
+            RHO, GAMMA, epsilons
+        )
+        if audit:
+            a, audit_info_gain, audit_criterion = state.audit_coefficients(
+                base_coefficients=w
+            )
+            beta_eff = 0.0
+            eps_new = 0
+        else:
+            a = base_a
+            beta_eff = BETA
+            audit_info_gain = 0.0
+            audit_criterion = "none"
+
+        history_pred = state.history_prediction(a)
         age_norm = float(np.mean([c["age"] for c in state.codes])) if state.codes else 0.0
         unc_norm = float(np.mean(posterior_sd) / np.sqrt(PRIOR_VAR_H)) if len(posterior_sd) else 0.0
 
-        phi_history = (phi_codes.T @ a if len(a)
-                       else np.zeros(FEATURE_DIM, dtype=np.float64))
+        # Score the final normalized combination. No model forward is used.
+        # In the absence of held-out random evidence, the selection is forced
+        # to random. The full-q score is only a conservative first-order proxy.
+        t0 = time.perf_counter()
+        if len(state.codes):
+            phi_history = phi_codes.T @ a if use_scoring else np.zeros(FEATURE_DIM)
+        else:
+            phi_history = np.zeros(FEATURE_DIM)
         phi_mixed = np.broadcast_to(
-            phi_history, (len(pool), FEATURE_DIM)).copy()
+            phi_history, (len(pool), FEATURE_DIM)
+        ).copy()
         if not audit:
             phi_mixed += beta_eff * eps_new * phi_candidates
 
-        # The update is -lr * s(q) * q, so the first-order descent proxy is
-        # invariant to q -> -q. Score the complete mixed direction used by
-        # the two signed forwards, including the sampled new sign.
-        t0 = time.perf_counter()
+        residual_pred, residual_sd = state.predict_residual(
+            phi_candidates, age_norm, unc_norm
+        )
+        candidate_scales = np.empty(len(pool), dtype=np.float64)
+        pred_s = np.zeros(len(pool), dtype=np.float64)
+        pred_sd_s = np.zeros(len(pool), dtype=np.float64)
+        for candidate_index, candidate_seed in enumerate(pool):
+            candidate_terms = [
+                (int(c["seed"]), float(a[i]))
+                for i, c in enumerate(state.codes)
+                if abs(float(a[i])) > 1e-12
+            ]
+            if not audit:
+                candidate_terms.append(
+                    (int(candidate_seed), float(beta_eff * eps_new))
+                )
+            if candidate_terms:
+                candidate_scales[candidate_index] = self.sparse.norm_scale(
+                    candidate_terms, self.sample_indices, self.sample_bounds
+                )[0]
+            else:
+                candidate_scales[candidate_index] = 1.0
+            if audit:
+                pred_y = history_pred
+                pred_var = float(a @ state.P @ a) if len(a) else 0.0
+            else:
+                pred_y = history_pred + beta_eff * eps_new * residual_pred[candidate_index]
+                pred_var = (
+                    (float(a @ state.P @ a) if len(a) else 0.0)
+                    + beta_eff * beta_eff * float(residual_sd[candidate_index] ** 2)
+                )
+            pred_s[candidate_index] = candidate_scales[candidate_index] * pred_y
+            pred_sd_s[candidate_index] = candidate_scales[candidate_index] * np.sqrt(
+                max(pred_var + R_OBS, 1e-12)
+            )
         U, gram_status = innovation_scores(phi_candidates, phi_codes)
-        d_hat_mixed, sd_mixed = state.predict(phi_mixed, age_norm, unc_norm)
-        d_hat_candidate, sd_candidate = state.predict(
-            phi_candidates, age_norm, unc_norm)
-        predicted_descent = d_hat_mixed ** 2 - KAPPA_UNC * sd_mixed ** 2
-        score = standardize(predicted_descent) + LAMBDA_NOVELTY * standardize(U)
+        gain_lcb = np.square(
+            np.maximum(np.abs(pred_s) - KAPPA_UNC * pred_sd_s, 0.0)
+        )
+        score = gain_lcb + LAMBDA_NOVELTY * standardize(U)
         score = np.nan_to_num(score, nan=0.0, posinf=0.0, neginf=0.0)
         self.timing["scoring"] += time.perf_counter() - t0
 
         greedy_rng = stream(self.seed, number, slot, step_index, GREEDY_TAG)
-        greedy_enabled = bool(
-            self.arm == "bfic_full" and use_scoring and not audit
-            and predictor_ready and state.predictor_allows_greedy()
-            and not predictor_fallback)
-        use_greedy = (greedy_enabled
-                      and float(greedy_rng.random()) < GREEDY_FRACTION)
+        capable_of_greedy = bool(
+            self.arm == "bfic_thap_full"
+            and not audit
+            and use_scoring
+            and state.predictor_allows_greedy()
+            and confidence > 0.0
+        )
+        greedy_probability = (
+            GREEDY_FRACTION * state.innovation_skill * confidence
+            if capable_of_greedy else 0.0
+        )
+        use_greedy = bool(greedy_rng.random() < greedy_probability)
         random_rng = stream(self.seed, number, slot, step_index, RANDOM_TAG)
-        selected = int(np.argmax(score)) if use_greedy else int(random_rng.integers(0, len(pool)))
-        mode = "audit" if audit else ("greedy" if use_greedy else "random")
+        selected = (
+            int(np.argmax(score)) if use_greedy
+            else int(random_rng.integers(0, len(pool)))
+        )
+        mode = "active_audit" if audit else (
+            "innovation_greedy" if use_greedy else "innovation_random"
+        )
         greedy_index = int(np.argmax(score))
         rank = int(1 + np.sum(score > score[selected]))
 
-        # --- additive combined direction (coefficients recorded for replay)
-        terms = [(int(c["seed"]), float(a[i])) for i, c in enumerate(state.codes)]
+        terms = [
+            (int(c["seed"]), float(a[i]))
+            for i, c in enumerate(state.codes)
+            if abs(float(a[i])) > 1e-12
+        ]
         if not audit:
-            terms.append((int(pool[selected]), beta_eff * eps_new))
+            terms.append((int(pool[selected]), float(beta_eff * eps_new)))
         if not terms:
             raise RuntimeError("empty combined direction")
-        state.touch_history()
+        state.touch_history(a, audited=audit)
 
         t0 = time.perf_counter()
         c_t, raw_second_moment, block_scales = self.sparse.norm_scale(
-            terms, self.sample_indices, self.sample_bounds)
+            terms, self.sample_indices, self.sample_bounds
+        )
         self.timing["combine"] += time.perf_counter() - t0
         self._check(c_t, "norm_scale")
 
-        # --- the two signed forwards (the ONLY complete model forwards here)
+        # These are the only two complete model forwards of this local step.
         inputs, labels = self.task.batch("train", indices)
         self.step_anchor.copy_(self.weights)
         losses = []
+        loss_vectors = []
         train_stats = []
         self.collector.begin_forwards(scoring_feature_masks(inputs))
         try:
@@ -228,8 +290,11 @@ class BFICModel:
                 self.weights.copy_(self.step_anchor)
                 self._apply(terms, sign * cfg["mu"] * c_t)
                 logits = self.task.scores(inputs)
-                train_stats.append(classification_diagnostics(logits, labels))
-                losses.append(train_stats[-1]["loss"])
+                loss_vector = F.cross_entropy(logits, labels, reduction="none")
+                stats = classification_diagnostics(logits, labels, loss_vector)
+                train_stats.append(stats)
+                losses.append(stats["loss"])
+                loss_vectors.append(loss_vector.detach().float().cpu().numpy())
                 self.num_forwards += 1
         finally:
             self.collector.end_forwards(number)
@@ -238,58 +303,130 @@ class BFICModel:
             self.timing["restore"] += time.perf_counter() - t0
         if len(losses) != 2 or not all(math.isfinite(v) for v in losses):
             raise FloatingPointError("nonfinite perturbed loss")
+
         slope = (losses[0] - losses[1]) / (2 * cfg["mu"])
         self._check(slope, "slope")
+        sample_derivative = (
+            loss_vectors[0] - loss_vectors[1]
+        ) / (2 * cfg["mu"] * c_t)
+        if sample_derivative.size > 1:
+            sample_mean = float(sample_derivative.mean())
+            r_sample = float(
+                np.sum((sample_derivative - sample_mean) ** 2)
+                / (sample_derivative.size * (sample_derivative.size - 1))
+            )
+        else:
+            r_sample = 0.0
+        r_sample = float(np.clip(
+            np.nan_to_num(r_sample, nan=R_SAMPLE_CEILING,
+                          posinf=R_SAMPLE_CEILING, neginf=R_SAMPLE_FLOOR),
+            R_SAMPLE_FLOOR, R_SAMPLE_CEILING
+        ))
+        r_effective = max(R_OBS + r_sample, R_SAMPLE_FLOOR)
 
-        # --- parameter update, then exact state update
+        # Update the model once. The state update below uses pre-observation
+        # predictions saved above.
         t0 = time.perf_counter()
         self._apply(terms, -cfg["lr"] * slope * c_t)
         self.timing["combine"] += time.perf_counter() - t0
+        y = slope / c_t
 
-        y = slope / c_t                       # normalised directional derivative
-        # The codebook stores RAW features: a later step may compose the stored
-        # directions with a different shared scale, and raw rows stay additive.
-        phi_new = (raw[selected] if not audit else np.zeros(FEATURE_DIM))
-        phi_q = phi_mixed[selected]
-        predictor_x = state.predictor_features(phi_q, age_norm, unc_norm)
+        history_error = y - history_pred
+        full_pred = history_pred
+        if not audit:
+            full_pred += beta_eff * eps_new * residual_pred[selected]
+        full_error = y - full_pred
+        a_var = float(a @ state.P @ a) if len(a) else 0.0
 
-        kalman_row = np.concatenate([a, [beta_eff * eps_new]]) if not audit else a
-        prior_mean = (float(d_hat_candidate[selected])
-                      if (not audit and state.rls_samples >= 8) else 0.0)
-        prior_var = (float(min(max(sd_candidate[selected] ** 2, 1.0), PRIOR_VAR_R))
-                     if not audit else 0.0)
-        kalman = state.kalman_observe(kalman_row, y, has_new=not audit,
-                                      new_prior_mean=prior_mean,
-                                      new_prior_var=prior_var,
-                                      new_seed=(int(pool[selected]) if not audit else None))
-        quality = state.observe_predictor_quality(
-            y, float(d_hat_mixed[selected]),
-            exploratory=(not audit and not use_greedy and use_scoring))
-        prediction_error = state.rls_observe(
-            predictor_x, y, float(d_hat_mixed[selected]))
+        if audit:
+            kalman = state.kalman_observe(
+                a, y, has_new=False, obs_noise=r_effective
+            )
+            nis = state.observe_history_audit(
+                kalman["innovation"], kalman["S"]
+            )
+            quality = None
+            residual_error = None
+        else:
+            residual_valid = bool(
+                use_scoring
+                and np.all(np.isfinite(phi_candidates[selected]))
+                and np.linalg.norm(phi_candidates[selected]) > 0
+                and abs(beta_eff * eps_new) > 1e-8
+            )
+            residual_target = (
+                (y - history_pred) / (beta_eff * eps_new)
+                if residual_valid else 0.0
+            )
+            residual_noise = max(
+                r_effective + a_var,
+                R_SAMPLE_FLOOR
+            ) / max((beta_eff * eps_new) ** 2, 1e-8)
+            residual_x = state.predictor_features(
+                phi_candidates[selected], age_norm, unc_norm
+            )
+            residual_error = state.rls_observe(
+                residual_x, residual_target, residual_pred[selected],
+                noise_var=residual_noise
+            ) if residual_valid else None
+            quality = state.observe_innovation_quality(
+                history_error, full_error, not use_greedy, residual_valid
+            )
+            kalman = state.kalman_observe(
+                np.concatenate([a, [beta_eff * eps_new]]), y,
+                has_new=True,
+                new_prior_mean=float(residual_pred[selected]),
+                new_prior_var=float(max(
+                    residual_sd[selected] ** 2, R_OBS
+                )),
+                new_seed=int(pool[selected]),
+                obs_noise=r_effective,
+            )
+            nis = None
 
-        eviction = None
+        # Post-measurement features may be used for admission and diagnostics.
+        # They cannot flow backward into the current selection or predictor gate.
+        post_feature_valid = False
+        post_feature = np.zeros(FEATURE_DIM, dtype=np.float64)
+        if not audit and self.collector.valid:
+            post_raw = feature_matrix(
+                self.sparse, [pool[selected]], self.probes, self.probe_indices,
+                self.collector.values, 1.0
+            )[0]
+            if not state.feature_scale_set:
+                state.set_feature_scale(compose_scale(post_raw.reshape(1, -1)))
+            post_feature = post_raw / state.feature_scale
+            post_feature_valid = bool(
+                np.all(np.isfinite(post_feature))
+                and np.linalg.norm(post_feature) > 0
+            )
+
         code_admitted = False
         code_inserted = False
         admission_reason = "audit"
+        eviction = None
         if not audit:
-            code_admitted, admission_reason = state.admit_code(phi_new, U[selected])
+            code_admitted, admission_reason = state.admit_code(
+                post_feature, U[selected], feature_valid=post_feature_valid,
+                residual_valid=residual_valid
+            )
             if code_admitted:
                 before_codes = len(state.codes)
                 eviction, _ = state.insert(
-                    pool[selected], phi_new, kalman["new_mean"], kalman["new_var"],
-                    kalman["full_P"], number, step_index, reason=admission_reason,
-                    global_step=state.total_steps)
-                code_inserted = (len(state.codes) > before_codes
-                                 if before_codes < K else eviction is not None)
+                    pool[selected], post_feature, kalman["new_mean"],
+                    kalman["new_var"], kalman["full_P"], number, step_index,
+                    reason=admission_reason, global_step=state.total_steps
+                )
+                code_inserted = len(state.codes) > before_codes or eviction is not None
                 if not code_inserted:
                     admission_reason = "minimum_lifetime"
+
         state.total_steps += 1
         if audit:
             state.audits += 1
         state.set_cache(self.collector.values, number)
+        state.refresh_identification_need()
 
-        # --- diagnostics
         coeff_norm = float(np.sqrt(sum(coef * coef for _, coef in terms)))
         param_change = abs(cfg["lr"] * slope * c_t) * coeff_norm * np.sqrt(self.weights.numel())
         rank_rows = state.measurement_rank()
@@ -299,37 +436,54 @@ class BFICModel:
             round=int(number), client=int(client_id), slot=int(slot),
             local_step=int(step_index), arm=self.arm, seed=self.seed,
             mode=mode, audit=bool(audit), audit_reason=audit_reason,
+            audit_criterion=audit_criterion, audit_info_gain=float(audit_info_gain),
             base_seed=int(base_seed), n_candidates=len(pool),
             selected_index=selected, selected_seed=int(pool[selected]),
             score_rank=rank, greedy_index=greedy_index,
-            greedy_enabled=greedy_enabled,
-            predictor_ready=predictor_ready,
-            predictor_gate=float(state.predictor_gate),
-            history_gate=history_gate,
-            predictor_fallback=predictor_fallback,
-            predicted_gain=float(d_hat_mixed[selected]),
-            predicted_sd=float(sd_mixed[selected]),
-            predicted_candidate_derivative=float(d_hat_candidate[selected]),
-            predicted_candidate_sd=float(sd_candidate[selected]),
-            predicted_mixed_derivative=float(d_hat_mixed[selected]),
-            predicted_mixed_sd=float(sd_mixed[selected]),
-            predicted_descent=float(predicted_descent[selected]),
-            innovation_U=float(U[selected]), score=float(score[selected]),
+            greedy_enabled=capable_of_greedy, greedy_probability=float(greedy_probability),
+            history_trust=float(state.history_trust),
+            innovation_skill=float(state.innovation_skill),
+            identification_need=float(state.identification_need),
+            prior_history_mean=float(history_pred),
+            prior_history_sd=float(np.sqrt(max(a_var, 0.0))),
+            prior_residual_mean=float(residual_pred[selected]) if not audit else 0.0,
+            prior_residual_sd=float(residual_sd[selected]) if not audit else 0.0,
+            pred_y_history=float(history_pred),
+            pred_y_full=float(full_pred),
+            actual_y=float(y),
+            prequential_residual=float(full_error),
+            incremental_adv=(
+                None if quality is None else quality["advantage"]
+            ),
+            innovation_skill_status=(
+                None if quality is None else quality["status"]
+            ),
+            is_unbiased_exploration_sample=bool(
+                not audit and not use_greedy and use_scoring
+            ),
+            residual_prediction_error=(
+                None if residual_error is None else float(residual_error)
+            ),
+            R_sample=float(r_sample), R_effective=float(r_effective),
+            history_audit_nis=(None if nis is None else float(nis)),
+            predicted_full_s=float(pred_s[selected]),
+            predicted_full_sd_s=float(pred_sd_s[selected]),
+            predicted_gain_lcb=float(gain_lcb[selected]),
+            innovation_U=float(U[selected]),
+            score=float(score[selected]),
             score_max=float(score.max()), score_min=float(score.min()),
             score_mean=float(score.mean()), score_std=float(score.std()),
-            greedy_minus_random_score=float(score[greedy_index] - score[selected]),
+            candidate_selected_rank=rank,
+            candidate_score_gap=float(score[greedy_index] - score[selected]),
             actual_normalized_slope=float(y), raw_slope=float(slope),
-            prediction_error=float(prediction_error),
-            predictor_quality_advantage=(
-                None if quality is None else quality["advantage"]),
-            predictor_quality_status=(
-                None if quality is None else quality["status"]),
-            audit_error=float(kalman["innovation"]) if audit else None,
             rho=RHO, gamma=GAMMA, beta=beta_eff, epsilon_new=eps_new,
-            exploitation_weight=float(np.linalg.norm(RHO * w)),
-            identification_strength=float(np.linalg.norm(GAMMA * epsilons * b)),
             history_coefficients=[round(float(v), 8) for v in a],
             norm_c=float(c_t), raw_second_moment=float(raw_second_moment),
+            q_sample_norm=float(c_t * np.sqrt(raw_second_moment)),
+            q_prev_cosine=None,
+            actual_update_norm_sample=float(abs(cfg["lr"] * slope) *
+                                           c_t * np.sqrt(raw_second_moment)),
+            cumulative_weight_distance_sample=None,
             block_variance_max=float(max(v for _, v in block_scales)),
             block_variance_min=float(min(v for _, v in block_scales)),
             slope=float(slope), param_change_norm=float(param_change),
@@ -337,9 +491,19 @@ class BFICModel:
             posterior_min_eig=float(kalman["min_eig"]),
             measurement_effective_rank=rank_rows,
             codebook_size=len(state.codes), cache_confidence=float(confidence),
+            cache_valid_before_measurement=bool(use_scoring),
+            feature_phase="premeasurement" if use_scoring else "missing_before_measurement",
+            postmeasurement_feature_valid=bool(post_feature_valid),
+            feature_scale=float(state.feature_scale),
             cache_stale=bool(stale), gram_status=gram_status,
             code_admitted=bool(code_admitted), code_inserted=bool(code_inserted),
             admission_reason=admission_reason,
+            code_lifetime=(
+                None if not code_inserted else
+                int(state.codes[-1].get("born_step", state.total_steps))
+            ),
+            code_used=sum(1 for c in state.codes if c.get("last_used_step") == state.total_steps),
+            dictionary_turnover=int(state.evictions),
             train_loss_plus=float(train_stats[0]["loss"]),
             train_loss_minus=float(train_stats[1]["loss"]),
             train_loss_mean=float(np.mean([v["loss"] for v in train_stats])),
@@ -372,11 +536,13 @@ class BFICModel:
                 inserted_seed=eviction["inserted_seed"],
                 eviction_reason=eviction["eviction_reason"],
                 posterior_before_digest=hashlib.sha256(
-                    np.asarray(eviction["posterior_before"], dtype=np.float64).tobytes()).hexdigest()[:16],
+                    np.asarray(eviction["posterior_before"], dtype=np.float64).tobytes()
+                ).hexdigest()[:16],
                 posterior_after_digest=hashlib.sha256(
-                    np.asarray(eviction["posterior_after"], dtype=np.float64).tobytes()).hexdigest()[:16],
+                    np.asarray(eviction["posterior_after"], dtype=np.float64).tobytes()
+                ).hexdigest()[:16],
             ))
-        step = dict(
+        return dict(
             seed=int(base_seed), slope=float(slope), batch_indices=list(indices),
             terms=[[int(s), float(c)] for s, c in terms], norm_c=float(c_t),
             epsilon_new=eps_new, mode=mode, selected_index=selected,
@@ -384,8 +550,6 @@ class BFICModel:
             beta=float(beta_eff), gram_status=gram_status,
             forwards=2,
         )
-        return step
-
     # ------------------------------------------------------------------ round
     def train_round(self, number, ids):
         cfg = self.config

@@ -1,0 +1,171 @@
+{
+  "name": "BFIC-THAP v2",
+  "tag": "bfic_glue_500b4_thap_v2_main_20261212",
+  "scope": "5 tasks x 1 formal arm x 3 seeds = 15 groups",
+  "formal_arms": [
+    "bfic_thap_full"
+  ],
+  "tasks": [
+    "sst2",
+    "sst5",
+    "mnli",
+    "rte",
+    "qnli"
+  ],
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "formal_protocol": {
+    "model": "OPT-1.3B",
+    "parameter_count": 1315758080,
+    "weight_dtype": "fp32",
+    "clients": 20,
+    "active": 5,
+    "sampling": "uniform_without_replacement_sorted",
+    "client_sampling_rng": 7341,
+    "non_iid": "Dirichlet alpha=1.0",
+    "local_steps": 10,
+    "batch_size": 4,
+    "lr": 1e-06,
+    "mu": 0.001,
+    "rounds": 500,
+    "eval_every": 25,
+    "eval_rounds": [
+      0,
+      1,
+      25,
+      50,
+      75,
+      100,
+      125,
+      150,
+      175,
+      200,
+      225,
+      250,
+      275,
+      300,
+      325,
+      350,
+      375,
+      400,
+      425,
+      450,
+      475,
+      500
+    ],
+    "train_forwards_per_step": 2,
+    "train_forwards_per_round": 100,
+    "train_forwards_per_group": 50000,
+    "aggregation": "mean_fp32_client_deltas"
+  },
+  "alignment_with_history": {
+    "source_dir": "opt_glue_pair_label50c200_20261205",
+    "upstream_commit": "7fbab7725ae54c71f64019598da5b9c5d77656d8",
+    "pair_scoring": {
+      "mnli": "causal_label",
+      "rte": "causal_label",
+      "qnli": "causal_label",
+      "sst2": "legacy_suffix",
+      "sst5": "legacy_suffix"
+    },
+    "opt_weights_sha256": "cf7d5c970d6ddbd3b03009b397c0422e147edd5c8020d47a8d2fac0b11a3b08d",
+    "data_sha256": {
+      "sst2": {
+        "opt_sst2_v1/assets/sst2/train.parquet": "66a253e67968acfabcbe49dbe9da964b42ac1c851c40ab760e8c8942efdb3229",
+        "opt_sst2_v1/assets/sst2/validation.parquet": "a1371f3b3a7b0bcefa8388799a9359dc3ce76c349cc0079507a7991364fd2a9b"
+      },
+      "sst5": {
+        "acl_table1/inputs/sst5/train.jsonl": "46bde4fb5abc93ffbadfa9a9f67de17c08a2f535cfb5756c59188d070434f433",
+        "acl_table1/inputs/sst5/validation.jsonl": "4369df4d4229e736fa734af49b342c7d6002c4d8514d9c206a5aa26edc620b79"
+      },
+      "mnli": {
+        "opt_glue_dense_v1/inputs/mnli/train.parquet": "49a4a5508b89b8fed2c6e81d2c47d00f4759050a7048c6cc5d95d31122ced3c1",
+        "opt_glue_dense_v1/inputs/mnli/validation_matched.parquet": "7f918c09d9c35446b8e8f06a5672f8ab704e2897fecbf52e2e154141f3d7c421"
+      },
+      "rte": {
+        "opt_glue_dense_v1/inputs/rte/train.parquet": "a6252ab17015d718f6de1effe0980f7b158df63e3d16207cd8bd396b608e5147",
+        "opt_glue_dense_v1/inputs/rte/validation.parquet": "fb2aa2e04f551133ba663617a15ae133dc22b0f6a969bc0629b5ea6003ee9cf8"
+      },
+      "qnli": {
+        "acl_table1/inputs/qnli/train.parquet": "ebc7cb70a5bbde0b0336c3d51f31bb4df4673e908e8874b090b52169b1365c6c",
+        "acl_table1/inputs/qnli/validation.parquet": "e69311b81dc65589286091d9905a27617a90436dd215c7a59832fa8f4f336169"
+      }
+    },
+    "source_manifest_sha256": {
+      "acl_table1_tasks.py": "bcc3c9e2a83c6161b3c43ceafdea82c1640524b862531fe6c667c7a331d5ae0e",
+      "opt_glue_clients200.json": "f19eee2dfb0e360b482e843fcf257c2e73416035314b77e9bac3f4d88a474d14",
+      "opt_sst2_fedmezo_10c500.py": "1b8abe04f3a3c6483ea327b27e887aadf0379226500d242170d473e5697cd538",
+      "zo_cuda_directions.py": "ee285f481fb51ae733180a4fa14a2327e0e9b29875e1aa1b68004f86767ca694",
+      "zo_native_shared.py": "9d5deb451568198bf66afa65d67acb06f5111d2622e2d4d5472666cf6f8fa2d7"
+    }
+  },
+  "bfic_parameters": {
+    "K": 8,
+    "feature_dim": 64,
+    "n_candidates": 100,
+    "rho": 0.5,
+    "gamma": 0.15,
+    "beta": 0.85,
+    "greedy_fraction": 0.8,
+    "kappa_unc": 1.0,
+    "ridge_lambda": 0.01,
+    "ridge_forget": 0.995,
+    "audit_fixed_period": 10,
+    "audit_period": 10,
+    "q_process_per_round": 100.0,
+    "code_min_lifetime": 80,
+    "code_admission_min_innovation": 0.05,
+    "code_admission_max_abs_correlation": 0.98,
+    "predictor_window": 16,
+    "predictor_min_exploration": 8,
+    "predictor_bad_streak": 3,
+    "predictor_good_streak": 3,
+    "predictor_gate_step": 0.25,
+    "predictor_greedy_min_gate": 0.5,
+    "eviction_redundancy": 0.5,
+    "selection_rule": "uniform random until innovation_skill evidence opens full-q gain LCB greedy selection",
+    "code_admission_cooldown": 20,
+    "history_trust_gate": "audit NIS and drift only",
+    "innovation_skill_gate": "random innovation incremental_adv only",
+    "identification_need_gate": "posterior uncertainty and audit failures on fixed grid",
+    "r_obs": 1.0,
+    "r_sample_floor": 0.0001,
+    "r_sample_ceiling": 100.0,
+    "feature_scale": "fixed per client after first valid cache"
+  },
+  "baseline_reuse": {
+    "methods": [
+      "fedmezo",
+      "fedkseed",
+      "decomfl"
+    ],
+    "source": "opt_glue_20c5a500",
+    "budget_aligned": true
+  },
+  "remote_protection": {
+    "desktop": "/home/jczn2/ZeroOrderAsync_state",
+    "gpuserver": "/home/cyb/ZeroOrderAsync_state",
+    "autodl": "excluded from this cleanup by user instruction",
+    "rule": "preserve all existing processes, queues, checkpoints, logs, and result directories"
+  },
+  "local_entries": {
+    "patch": ".workbuddy/repro/patches/bfic_glue_500b4_thap_v2_20261212",
+    "config": ".workbuddy/repro/configs/bfic_glue_500b4_thap_v2_20261212.json",
+    "launcher": ".workbuddy/repro/launchers/bfic_glue_500b4_thap_v2_20261212"
+  },
+  "thap_v2": {
+    "claims": [
+      "trusted history continuous identification",
+      "incremental innovation skill active probing"
+    ],
+    "audit_observation": "history-only q=c*U*a, beta=0, selected from trusted/uncertain-coordinate/balanced-sign codebook",
+    "innovation_observation": "augmented old-history plus temporary r_new, unadmitted residual marginalised",
+    "residual_target": "(y - history_prediction) / (beta * epsilon_new), prequential and weighted by R_effective + a^T P a",
+    "greedy_gate": "only bfic_thap_full, valid premeasurement cache, enough random held-out evidence, probability <= 0.8 * innovation_skill * cache_confidence",
+    "admission": "postmeasurement feature only, nonzero feature, residual evidence, novelty, 20-step cooldown, 80-step minimum lifetime",
+    "sample_noise": "paired per-example loss differences from the same two forwards, R_sample plus R_OBS"
+  }
+}

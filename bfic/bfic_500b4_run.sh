@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run exactly one (task, arm, seed) group of bfic_glue_500b4_fix1_20261211.
+# Run exactly one (task, arm, seed) group of bfic_glue_500b4_thap_v2_main_20261212.
 # Protocol: batch 4, 500 rounds, lr 1e-6, ZO radius mu 1e-3,
 # local_steps 10, 5-of-20
 # clients, constant schedule, 100 train forwards per round, 50,000 per group.
@@ -10,7 +10,7 @@ py=${2:?provide python executable}
 task=${3:?provide task}
 arm=${4:?provide arm}
 seed=${5:?provide seed}
-tag=bfic_glue_500b4_fix1_20261211
+tag=bfic_glue_500b4_thap_v2_main_20261212
 pkg="$root/manifests/$tag"
 log="$root/logs/$tag"
 out="$root/runs/$tag/$task/seed-$seed/$arm"
@@ -24,7 +24,7 @@ if [[ -f "$out/final.json" ]] && "$py" -c 'import json,sys;d=json.load(open(sys.
     exit 0
 fi
 echo "$(date -Is) START $task $arm seed$seed"
-"$py" -u bfic_entry.py "$root" "$task" "$arm" "$seed" >>"$log/${task}_${arm}_seed${seed}.log" 2>&1
+"$py" -u bfic_main_entry.py "$root" "$task" "$arm" "$seed" >>"$log/${task}_${arm}_seed${seed}.log" 2>&1
 rc=$?
 if (( rc != 0 )); then
     echo "$(date -Is) FAILED $task $arm seed$seed rc=$rc"

@@ -1,4 +1,4 @@
-"""Aggregate the 30 formal BFIC-GLUE runs into the deliverable CSV/JSON tables."""
+"""Aggregate the canonical THAP plus three-baseline matrix."""
 import csv
 import json
 import math
@@ -17,6 +17,18 @@ def read_records(db_path):
     rows = dict(db.execute("SELECT name, value FROM records"))
     db.close()
     return {k: json.loads(v) for k, v in rows.items()}
+
+
+def run_records(out, task, arm, cfg):
+    """Read either a BFIC round DB or a native-baseline progress DB."""
+    rounds_db = out / "rounds.sqlite"
+    if rounds_db.exists():
+        return read_records(rounds_db), "bfic"
+    native_db = (out / "zo_native" / "opt" / task / arm /
+                 str(cfg["lr"]) / "progress.sqlite")
+    if native_db.exists():
+        return read_records(native_db), "native"
+    raise FileNotFoundError(f"missing run database under {out}")
 
 
 def write_csv(path, rows, columns=None):
@@ -53,16 +65,22 @@ def main():
         for seed in SEEDS:
             for arm in ARMS:
                 out = base / task / f"seed-{seed}" / arm
-                records = read_records(out / "rounds.sqlite")
                 final = json.loads((out / "final.json").read_text())
+                cfg = final.get("config") or {}
+                records, run_kind = run_records(out, task, arm, cfg)
                 manifest = records["manifest"]
                 cfg = manifest["config"]
-                initial = records["initial"]
+                initial = records.get("initial") or records.get("e/0")
+                if initial is None:
+                    raise RuntimeError(f"missing initial evaluation under {out}")
                 final_validation = final.get("final_validation") or {}
                 validation_by_round = {0: initial}
                 for number in range(1, ROUNDS + 1):
                     record = records.get(f"r/{number:04d}")
-                    if record is not None and "validation" in record:
+                    if record is None and run_kind == "native":
+                        validation = records.get(f"e/{number}")
+                        record = {"validation": validation} if validation else None
+                    if record is not None and record.get("validation") is not None:
                         validation_by_round[number] = record["validation"]
                 per_task[task]["eval_batch_size"] = cfg["eval_batch_size"]
                 per_task[task]["validation_total"] = initial["total"]
@@ -76,6 +94,13 @@ def main():
                 train_seconds_total = 0.0
                 for number in range(1, ROUNDS + 1):
                     record = records.get(f"r/{number:04d}")
+                    if record is None and run_kind == "native":
+                        validation = records.get(f"e/{number}")
+                        if validation is not None:
+                            record = {"validation": validation,
+                                      "train_forwards": cfg["active"] * cfg["local_steps"] * 2,
+                                      "eval_forwards": math.ceil(
+                                          validation["total"] / cfg["eval_batch_size"])}
                     if record is None:
                         continue
                     train_seconds_total += float(record.get("seconds") or 0.0)
@@ -94,13 +119,13 @@ def main():
                                        record.get("anchor_digest", "")))[:16],
                         state_sha256=str(record.get("state_sha256", ""))[:16],
                     ))
-                    if "validation" in record:
+                    if record.get("validation") is not None:
                         v = record["validation"]
                         curve_rows.append(dict(task=task, arm=arm, seed=seed,
                                                round=number, correct=v["correct"],
                                                total=v["total"], accuracy=v["accuracy"],
                                                loss=v["loss"],
-                                               train_forwards_cumulative=number * 100))
+                    train_forwards_cumulative=number * 100))
                 final_rows.append(dict(
                     task=task, arm=arm, seed=seed,
                     rounds_reached=final["rounds_reached"],
@@ -113,24 +138,26 @@ def main():
                     train_forwards=final["train_forwards"],
                     eval_forwards=group_eval_total,
                     train_seconds_total=round(train_seconds_total, 3),
-                    wall_seconds=final["wall_seconds"],
-                    peak_gib=final["peak_gib"], cpu_peak_mib=final["cpu_peak_mib"],
+                    wall_seconds=final.get("wall_seconds"),
+                    peak_gib=final.get("peak_gib"), cpu_peak_mib=final.get("cpu_peak_mib"),
                     numerical_anomalies=final.get("numerical_anomalies", 0),
                 ))
                 timing = final.get("timing", {})
                 resource_rows.append(dict(
                     task=task, arm=arm, seed=seed,
-                    wall_seconds=final["wall_seconds"],
+                    wall_seconds=final.get("wall_seconds"),
                     train_seconds_total=round(train_seconds_total, 3),
-                    peak_gib=final["peak_gib"], cpu_peak_mib=final["cpu_peak_mib"],
+                    peak_gib=final.get("peak_gib"), cpu_peak_mib=final.get("cpu_peak_mib"),
                     train_forwards=final["train_forwards"],
                     eval_forwards=group_eval_total,
                     scoring_seconds=timing.get("scoring", 0.0),
                     sketch_seconds=timing.get("sketch", 0.0),
                     combine_seconds=timing.get("combine", 0.0),
                     restore_seconds=timing.get("restore", 0.0),
-                    gpu=final["runtime"]["gpu"], torch=final["runtime"]["torch"],
-                    cuda=final["runtime"]["cuda"], triton=final["runtime"]["triton"],
+                    gpu=final.get("runtime", {}).get("gpu"),
+                    torch=final.get("runtime", {}).get("torch"),
+                    cuda=final.get("runtime", {}).get("cuda"),
+                    triton=final.get("runtime", {}).get("triton"),
                 ))
                 diagnostics_path = out / "diagnostics.jsonl"
                 if diagnostics_path.exists():
@@ -153,9 +180,9 @@ def main():
     for task in TASKS:
         for seed in SEEDS:
             fed = by_key[(task, "fedmezo", seed)]
-            full = by_key[(task, "bfic_full", seed)]
+            full = by_key[(task, "bfic_thap_full", seed)]
             paired.append(dict(
-                task=task, seed=seed, comparison="bfic_full - fedmezo",
+                task=task, seed=seed, comparison="bfic_thap_full - fedmezo",
                 accuracy_diff=full["accuracy"] - fed["accuracy"],
                 correct_diff=full["correct"] - fed["correct"],
                 loss_diff=full["validation_loss"] - fed["validation_loss"],
@@ -169,8 +196,11 @@ def main():
     write_csv(report / "bfic_diagnostics.csv", diag_rows,
               columns=sorted(diagnostics_columns))
 
-    sample_cfg = read_records(base / TASKS[0] / "seed-0" / "bfic_full" /
-                              "rounds.sqlite")["manifest"]["config"]
+    sample_out = base / TASKS[0] / "seed-0" / ARMS[0]
+    sample_final = json.loads((sample_out / "final.json").read_text())
+    sample_records, _ = run_records(sample_out, TASKS[0], ARMS[0],
+                                     sample_final.get("config", {}))
+    sample_cfg = sample_records["manifest"]["config"]
     protocol = dict(
         name="BFIC-GLUE-500b4", tag=TAG,
         baseline="20c5a500 five-task matrix (batch 4, 500 rounds, lr 1e-6)",
@@ -198,8 +228,11 @@ def main():
         source_manifest=f"{SOURCE}/SHA256SUMS",
         python=platform.python_version(), platform=platform.platform(),
         per_run_manifests={f"{task}/{arm}/seed{seed}":
-                           read_records(base / task / f"seed-{seed}" / arm /
-                                        "rounds.sqlite")["manifest"]["code"]
+                           run_records(base / task / f"seed-{seed}" / arm,
+                                       task, arm,
+                                       json.loads((base / task / f"seed-{seed}" /
+                                                   arm / "final.json").read_text())
+                                       .get("config", {}))[0]["manifest"]["code"]
                            for task in TASKS for seed in SEEDS for arm in ARMS},
     )
     (report / "code_identity.json").write_text(json.dumps(identity, indent=2))

@@ -1,0 +1,39 @@
+{
+  "arm": "bfic_thap_full",
+  "seed": 0,
+  "task": "sst2",
+  "rounds_reached": 500,
+  "complete": true,
+  "train_forwards": 50000,
+  "eval_forwards": 294,
+  "initial": {
+    "correct": 477,
+    "total": 872,
+    "accuracy": 0.5470183486238532,
+    "loss": 1.0599417803368594
+  },
+  "final_validation": {
+    "correct": 693,
+    "total": 872,
+    "accuracy": 0.7947247706422018,
+    "loss": 0.4280896022744856
+  },
+  "peak_gib": 19.976444721221924,
+  "cpu_peak_mib": 4238.3359375,
+  "wall_seconds": 15247.894429238979,
+  "runtime": {
+    "torch": "2.9.1+cu128",
+    "triton": "3.5.1",
+    "numpy": "2.3.4",
+    "networkx": "3.7",
+    "cuda": "12.8",
+    "gpu": "NVIDIA GeForce RTX 5090 D"
+  },
+  "timing": {
+    "scoring": 10902.420997785695,
+    "sketch": 88.09239851124585,
+    "combine": 281.8346672108746,
+    "restore": 0.15901579119963571
+  },
+  "numerical_anomalies": 0
+}

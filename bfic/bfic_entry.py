@@ -1,11 +1,8 @@
-"""BFIC-GLUE-500b4 formal entry point.
+"""THAP formal entry point.
 
-30 runs: fedmezo / bfic_full x seed 0,1,2 x five GLUE tasks
-(SST-2, SST-5, MNLI matched, RTE, QNLI). Each is exactly 500 rounds,
-5-of-20 clients, 10 local steps, batch 4, 2 forwards per step
-=> 50,000 training batch forwards per group. Protocol scalars are the
-historical 20c5a500 matrix values, unchanged. No short-course selector
-exists here. Usage: bfic_entry.py <root> <task> <arm> <seed>.
+The dispatcher sends only bfic_thap_full here. FedMeZO, FedKSeed, and
+DeComFL remain available through baseline_entry.py for historical-result
+alignment, but they are not launched by the canonical THAP queue.
 """
 import argparse
 import fcntl
@@ -23,8 +20,10 @@ import numpy as np
 import torch
 import triton
 
-from bfic_config import (TAG, SOURCE, ARMS, TASKS, SEEDS, ROUNDS, EVAL_EVERY,
+from bfic_config import (TAG, SOURCE, TASKS, SEEDS, ROUNDS, EVAL_EVERY,
                          PARAMETERS, EVAL_ROUNDS, build_config)
+
+BFIC_ARM = "bfic_thap_full"
 
 
 def sha256(path):
@@ -69,7 +68,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("task", choices=TASKS)
-    parser.add_argument("arm", choices=ARMS)
+    parser.add_argument("arm", choices=(BFIC_ARM,))
     parser.add_argument("seed", type=int, choices=SEEDS)
     args = parser.parse_args()
     begin = time.monotonic()

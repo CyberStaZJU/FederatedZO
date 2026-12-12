@@ -1,0 +1,32 @@
+{
+  "github_baseline_commit": "776a6d01931b413eab59febd3b9170a131b76e54",
+  "upstream_commit": "7fbab7725ae54c71f64019598da5b9c5d77656d8",
+  "run_tag": "bfic_glue_500b4_thap_v2_main_20261212",
+  "source_manifest": "opt_glue_pair_label50c200_20261205",
+  "code_files": {
+    "README.md": "76612ee836949c6354e619b22cd6250d707e03acb7e36d4534dffa57cdbc1d62",
+    "THAP_DIFF.md": "97bda01193a0b821da61a588660d1fc02d96d50ecab2e20424e9c31ff270a568",
+    "baseline_entry.py": "e1e6bf11f29a1828570f3d21cddd199a19d3f3a2f8239f476c2a030cc5555290",
+    "bfic_500b4_queue.sh": "696d34b5e7551d013b3e407822d8f77f181eb7191ab8c6e66d40f01fdb817a6d",
+    "bfic_500b4_run.sh": "9ea16161bc37b4c65b3a10139e4a87b2a6623d1e1a93559ad16c0a3069e33ec3",
+    "bfic_config.py": "032b20c7c9a6fa3b560567f319d5937853295f2dffaeea40a41e393060566729",
+    "bfic_entry.py": "b12426e643f5812d60aed94349242d70780430172075d4fa41746fb5001a23de",
+    "bfic_features.py": "a443d13370114f54a594b1c9f07ed1d1138807ca40c680960a8c10975040cca3",
+    "bfic_main_entry.py": "6eff94d67f9cd83338c27b14e2a5ead5d9277655da29c0c8f14e7f7d8e6fcca5",
+    "bfic_model.py": "42d6f159be73e69614d132338f196af9c4812b3e7d81249c1337453eb865ed0d",
+    "bfic_multitask_preflight.py": "c6a240da5441e0c79c6f388096acbb70497c5eacf60af269c0e5def7b8d3389d",
+    "bfic_report.py": "22263651dbd4adc71f8ff27118fd6922e3abd1f0cbea6e868e748f0c7d91bc86",
+    "bfic_rng.py": "28846840b9500cc3c43df3cff04f6278f86f78a83b226e6af1cb95fb10371f30",
+    "bfic_state.py": "1ce5d8e065bd87c528eb4ee23a9ae8e11ac4ede66debe81837dceec6d00bad63",
+    "bfic_tests.py": "6426b620b60d358eb729262c444575a0c485018bd300f3c19ad90e0c1e44f6ef",
+    "zo_native.py": "fe533d18ee1699a6504565e07f40089be7665a34b12414e7bda13da24adeae0a"
+  },
+  "source_files": {
+    "acl_table1_tasks.py": "bcc3c9e2a83c6161b3c43ceafdea82c1640524b862531fe6c667c7a331d5ae0e",
+    "opt_glue_clients200.json": "f19eee2dfb0e360b482e843fcf257c2e73416035314b77e9bac3f4d88a474d14",
+    "opt_sst2_fedmezo_10c500.py": "1b8abe04f3a3c6483ea327b27e887aadf0379226500d242170d473e5697cd538",
+    "zo_cuda_directions.py": "ee285f481fb51ae733180a4fa14a2327e0e9b29875e1aa1b68004f86767ca694",
+    "zo_native_shared.py": "9d5deb451568198bf66afa65d67acb06f5111d2622e2d4d5472666cf6f8fa2d7"
+  },
+  "entry": "baac5f85d06ac69784f866ac876277b5d89a7939a5c866761214a7b8478cf5af"
+}

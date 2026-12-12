@@ -41,7 +41,7 @@ def main():
     from bfic_entry import participants
     from bfic_model import BFICModel
 
-    cfg = build_config(source, 0, "bfic_full", task_name)
+    cfg = build_config(source, 0, "bfic_thap_full", task_name)
     for name, expected in (dict(cfg["data_sha256"]) |
                            {"opt_sst2_v1/assets/opt/pytorch_model.bin":
                             cfg["opt_weights_sha256"]}).items():
@@ -76,7 +76,7 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix=f"bfic_pre_{task_name}_") as tmp:
         model = BFICModel(task, [parts[i] for i in ids], cfg, CudaDirections,
-                          Path(tmp), "bfic_full", 0)
+                          Path(tmp), "bfic_thap_full", 0)
         t0 = time.monotonic()
         initial = model.evaluate()
         eval_seconds = time.monotonic() - t0
